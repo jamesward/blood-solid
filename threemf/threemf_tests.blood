@@ -1,0 +1,50 @@
+namespace threemf
+
+priv fn p(x: f32, y: f32, z: f32) -> stl.Point { stl.Point { x, y, z } }
+
+/// A pyramid with a triangular base: four corners, four faces.
+priv fn pyramid() -> Vec<stl.Triangle> {
+    let (a, b, c, d) = (p(0.0f32, 0.0f32, 0.0f32), p(10.0f32, 0.0f32, 0.0f32), p(0.0f32, 10.0f32, 0.0f32), p(0.0f32, 0.0f32, 2.5f32))
+    [stl.Triangle { a: a, b: c, c: b }, stl.Triangle { a: a, b: b, c: d }, stl.Triangle { a: b, b: c, c: d }, stl.Triangle { a: c, b: a, c: d }]
+}
+
+test "corners are shared, and faces that are only lines are left out" {
+    let triangles = pyramid()
+    triangles.push(stl.Triangle { a: triangles[0].a, b: triangles[0].a, c: triangles[0].b })
+    let xml = threemf.model_xml(triangles, "A <b> & \"c\"")
+    assert xml.count("<vertex ") == 4
+    assert xml.count("<triangle ") == 4
+    assert xml.contains("z=\"2.5\"/>")
+    assert xml.contains(">A &lt;b&gt; &amp; &quot;c&quot;<")
+    assert xml.contains("unit=\"millimeter\"")
+}
+
+test "the file is a ZIP archive with the three parts that the format wants" {
+    let file = threemf.encode(pyramid(), "Pyramid")?
+    let archive = zip.Archive.from_bytes(file)?
+    for path in ["[Content_Types].xml", "_rels/.rels", "3D/3dmodel.model"] { assert archive.find(path).is_some() }
+}
+
+test "two parts that share an edge keep corners of their own" {
+    let half_turn: fn(stl.Point) -> stl.Point = { v => stl.Point { x: v.x, y: -v.y, z: -v.z } }
+    let both = pyramid()
+    for t in pyramid() { both.push(stl.Triangle { a: half_turn(t.a), b: half_turn(t.b), c: half_turn(t.c) }) }
+    assert threemf.model_xml(both, "Two").count("<vertex ") == 8
+}
+
+priv fn moved(v: stl.Point, x: f32, z: f32) -> stl.Point { stl.Point { x: v.x + x, y: v.y, z: v.z + z } }
+
+/// The model part with a pyramid and another one that far off.
+priv fn two(x: f32, z: f32) -> str {
+    let both = pyramid()
+    for t in pyramid() { both.push(stl.Triangle { a: moved(t.a, x, z), b: moved(t.b, x, z), c: moved(t.c, x, z) }) }
+    threemf.model_xml(both, "Two")
+}
+
+test "parts side by side on the bed are objects of their own, others stay together" {
+    let apart = two(20.0f32, 0.0f32)
+    assert apart.count("<object ") == 2 && apart.count("<item ") == 2 && apart.contains("Two, part 2")
+    // In the air, and with a box that reaches into the other's.
+    assert two(20.0f32, 5.0f32).count("<object ") == 1
+    assert two(9.0f32, 0.0f32).count("<object ") == 1
+}

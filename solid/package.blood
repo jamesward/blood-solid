@@ -1,0 +1,11 @@
+Package {
+    name: "solid"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "flat", caps: [] }
+    ]
+    test_deps: [
+        Dep { name: "stl", caps: [] }
+    ]
+}

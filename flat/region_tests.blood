@@ -1,0 +1,124 @@
+namespace flat
+
+priv fn rect(x0: i64, y0: i64, x1: i64, y1: i64) -> flat.Region {
+    flat.Region { loops: [[flat.pt(x0, y0), flat.pt(x1, y0), flat.pt(x1, y1), flat.pt(x0, y1)]] }
+}
+
+/// Outlines as they come, crossings and all.
+priv fn tangle(move loops: Vec<Vec<flat.Pt>>) -> flat.Region {
+    let edges: Vec<flat.Edge> = []
+    flat.Region { loops }.push_edges(mut edges, false)
+    flat.resolve(move edges, .Union)
+}
+
+/// Whole numbers that look random, the same every time.
+@derive(Copy)
+priv struct Dice { state: u64 }
+priv fn roll(mut d: Dice, below: i64) -> i64 {
+    d.state = (d.state * 48_271) % 2_147_483_647
+    (d.state % below.to_u64()).to_i64()
+}
+
+test "two squares that overlap: union, intersection, difference" {
+    let (a, b) = (rect(0, 0, 10_000, 10_000), rect(5_000, 5_000, 15_000, 15_000))
+    assert a.union(b).area() == 175.0 && a.union(b).loops.len() == 1
+    assert a.intersect(b) == rect(5_000, 5_000, 10_000, 10_000)
+    assert a.subtract(b).area() == 75.0
+}
+
+test "squares with a common edge become one, and with a common corner stay two" {
+    let a = rect(0, 0, 10_000, 10_000)
+    assert a.union(rect(10_000, 0, 20_000, 10_000)) == rect(0, 0, 20_000, 10_000)
+    assert a.union(rect(10_000, 10_000, 20_000, 20_000)).loops.len() == 2
+    assert a.subtract(rect(10_000, 0, 20_000, 10_000)) == a
+}
+
+test "a hole runs clockwise and is outside" {
+    let r = rect(0, 0, 10_000, 10_000).subtract(rect(3_000, 3_000, 7_000, 7_000))
+    assert r.loops.len() == 2 && r.area() == 84.0
+    assert !r.contains(flat.pt(5_000, 5_000)) && r.contains(flat.pt(1_000, 5_000))
+}
+
+test "offsets of a square with a hole have the areas they should" {
+    let r = rect(0, 0, 10_000, 10_000).subtract(rect(3_000, 3_000, 7_000, 7_000))
+    let grown = r.offset(1_000).area()
+    // 12 x 12 without the corners' cut-offs, less a hole of 2 x 2.
+    assert std.f64.abs(grown - (144.0 - (4.0 - std.f64.PI) - 4.0)) < 0.08
+    let shrunk = r.offset(-1_000).area()
+    // 8 x 8 less a hole of 6 x 6 with round corners.
+    assert std.f64.abs(shrunk - (64.0 - 36.0 + (4.0 - std.f64.PI))) < 0.08
+    // The corners are thickest, and last.
+    assert r.offset(-1_700).loops.len() == 4 && r.offset(-1_800).is_empty()
+    assert rect(0, 0, 1_000, 1_000).offset(-1_000).is_empty()
+}
+
+test "random tangles: every point is where the count of the outlines puts it" {
+    let d = Dice { state: 12_345 }
+    for _ in 0..40 {
+        let loops: Vec<Vec<flat.Pt>> = []
+        for _ in 0..3 { loops.push([flat.pt(roll(mut d, 1_000), roll(mut d, 1_000)) for _ in 0..7]) }
+        let raw = flat.Region { loops: loops.clone() }
+        let r = tangle(move loops)
+        for _ in 0..60 {
+            let p = flat.pt(roll(mut d, 1_000), roll(mut d, 1_000))
+            if flat.distance(raw, p) > 3.0 { assert r.contains(p) == raw.contains(p) }
+        }
+        // Resolved once is resolved.
+        assert std.f64.abs(tangle(r.loops.clone()).area() - r.area()) < 0.0001
+    }
+}
+
+test "random shapes: a point is in the offset when it's near enough" {
+    let d = Dice { state: 777 }
+    let checked: u64 = 0
+    for _ in 0..25 {
+        let r = tangle([[flat.pt(roll(mut d, 20_000), roll(mut d, 20_000)) for _ in 0..8], [flat.pt(roll(mut d, 20_000), roll(mut d, 20_000)) for _ in 0..5]])
+        for by in [-1_300i64, -420, 900] {
+            let moved_ = r.offset(by)
+            for _ in 0..60 {
+                let p = flat.pt(roll(mut d, 24_000) - 2_000, roll(mut d, 24_000) - 2_000)
+                let far = flat.distance(r, p)
+                let signed = if r.contains(p) { -far } else { far }
+                if std.f64.abs(signed - by.to_f64()) > 20.0 {
+                    assert moved_.contains(p) == (signed < by.to_f64())
+                    checked += 1
+                }
+            }
+        }
+    }
+    assert checked > 4_000
+}
+
+test "a circle keeps its shape with fewer points" {
+    let circle: Vec<flat.Pt> = []
+    for i in 0..2_000 {
+        let (s, c) = std.f64.sin_cos(i.to_f64() / 1_000.0 * std.f64.PI)
+        circle.push(flat.pt(std.f64.round(c * 10_000.0).to_i64(), std.f64.round(s * 10_000.0).to_i64()))
+    }
+    let r = flat.Region { loops: [circle] }
+    let s = r.simplified(8)
+    assert s.loops[0].len() < 150 && std.f64.abs(s.area() - r.area()) < 0.5
+}
+
+test "a circle can shrink to almost nothing, and outlines can be as small as the grid" {
+    let circle: Vec<flat.Pt> = []
+    for i in 0..16 {
+        let (s, c) = std.f64.sin_cos(i.to_f64() / 8.0 * std.f64.PI)
+        circle.push(flat.pt(std.f64.round(c * 153.0).to_i64(), std.f64.round(s * 153.0).to_i64()))
+    }
+    let r = flat.Region { loops: [circle] }
+    for by in 145i64..156 { assert r.offset(-by).area() < 0.001 }
+    let d = Dice { state: 4_242 }
+    for _ in 0..200 {
+        let small = tangle([[flat.pt(roll(mut d, 6), roll(mut d, 6)) for _ in 0..12], [flat.pt(roll(mut d, 6), roll(mut d, 6)) for _ in 0..9]])
+        // Every point of the grid once at most in each loop, more or less.
+        for l in small.loops { assert l.len() <= 72 }
+    }
+}
+
+test "holes go with the island they are in" {
+    let r = rect(0, 0, 40_000, 40_000).subtract(rect(5_000, 5_000, 35_000, 35_000)).union(rect(10_000, 10_000, 30_000, 30_000).subtract(rect(15_000, 15_000, 25_000, 25_000)))
+    let islands = r.islands()
+    assert islands.len() == 2
+    for i in islands { assert i.loops.len() == 2 && i.area() > 0.0 }
+}

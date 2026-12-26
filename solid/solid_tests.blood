@@ -1,0 +1,129 @@
+namespace solid
+
+/// What a slicer would see: whether every edge has its partner, the volume and the box.
+@derive(Copy)
+priv struct Seen { closed: bool, volume: f64, size: solid.Vec3 }
+
+priv fn key(p: solid.Vec3) -> str { "${std.f64.to_f32(p.x + 0.0)},${std.f64.to_f32(p.y + 0.0)},${std.f64.to_f32(p.z + 0.0)}" }
+
+priv fn seen(s: solid.Solid) -> Seen {
+    let edges: Map<str, i64> = Map.new()
+    let volume = 0.0
+    for t in s.triangles() {
+        volume += t[0].dot(t[1].cross(t[2])) / 6.0
+        for i in 0..3u64 {
+            let (a, b) = (key(t[i]), key(t[(i + 1) % 3]))
+            let there = "$a>$b"
+            let back = "$b>$a"
+            let open = edges.lookup(back) ?? 0
+            let same = edges.lookup(there) ?? 0
+            if open > 0 { edges.insert(back, open - 1) } else { edges.insert(there, same + 1) }
+        }
+    }
+    let closed = true
+    for e in edges.keys_view() { if (edges.lookup(e) ?? 0) != 0 { closed = false } }
+    let (lo, hi) = s.bounds()
+    Seen { closed, volume, size: hi.minus(lo) }
+}
+
+priv fn near(a: f64, b: f64, within: f64) -> bool { std.f64.abs(a - b) <= within }
+
+test "shapes: closed, facing out, and the right size" {
+    let b = seen(solid.block(40.0, 20.0, 10.0))
+    assert b.closed && near(b.volume, 8000.0, 0.001) && near(b.size.x, 40.0, 0.0001) && near(b.size.z, 10.0, 0.0001)
+    let c = seen(solid.cylinder(10.0, 5.0))
+    assert c.closed && near(c.volume, std.f64.PI * 500.0, 10.0) && near(c.size.x, 20.0, 0.0001)
+    let s = seen(solid.sphere(10.0))
+    assert s.closed && near(s.volume, 4188.8, 40.0) && near(s.size.z, 20.0, 0.0001)
+    let k = seen(solid.cone(10.0, 0.0, 30.0))
+    assert k.closed && near(k.volume, 3141.6, 30.0)
+    let t = seen(solid.torus(20.0, 5.0))
+    assert t.closed && near(t.volume, 2.0 * std.f64.PI * std.f64.PI * 20.0 * 25.0, 250.0)
+    let r = seen(solid.rounded_block(30.0, 20.0, 5.0, 4.0))
+    assert r.closed && near(r.volume, (600.0 - (4.0 - std.f64.PI) * 16.0) * 5.0, 5.0)
+}
+
+test "extrude: concave, clockwise and repeated points" {
+    let l: Vec<(f64, f64)> = [(0.0, 0.0), (20.0, 0.0), (20.0, 5.0), (5.0, 5.0), (5.0, 20.0), (0.0, 20.0), (0.0, 0.0)]
+    let a = seen(solid.extrude(l, 3.0))
+    assert a.closed && near(a.volume, 175.0 * 3.0, 0.001)
+    let reversed: Vec<(f64, f64)> = [(0.0, 20.0), (5.0, 20.0), (5.0, 5.0), (20.0, 5.0), (20.0, 0.0), (0.0, 0.0)]
+    let b = seen(solid.extrude(reversed, 3.0))
+    assert b.closed && near(b.volume, 175.0 * 3.0, 0.001)
+}
+
+test "moves keep the volume and the outside out" {
+    let part = solid.block(10.0, 6.0, 4.0).subtract(solid.block(2.0, 2.0, 10.0).translate(3.0, 0.0, -1.0))
+    let v = 240.0 - 16.0
+    for s in [part.rotate_x(30.0), part.rotate_y(90.0), part.rotate_z(45.0), part.mirror_x(), part.mirror_y(), part.mirror_z(), part.translate(5.0, 6.0, 7.0)] {
+        let got = seen(s)
+        assert got.closed && near(got.volume, v, 0.001)
+    }
+    assert near(seen(part.scale(2.0, 1.0, 1.0)).volume, v * 2.0, 0.001)
+    let (lo, _) = part.rotate_x(90.0).on_bed().bounds()
+    assert near(lo.z, 0.0, 0.000001)
+}
+
+test "booleans: overlapping, touching, equal, apart and nested" {
+    let a = solid.block(10.0, 10.0, 10.0)
+    let over = a.translate(5.0, 5.0, 5.0)
+    let cases: Vec<(solid.Solid, f64)> = [
+        (a.union(over), 1875.0),
+        (a.subtract(over), 875.0),
+        (a.intersect(over), 125.0),
+        // Sharing a face.
+        (a.union(a.translate(10.0, 0.0, 0.0)), 2000.0),
+        (a.union(solid.block(4.0, 4.0, 5.0).translate(0.0, 0.0, 10.0)), 1080.0),
+        (a.subtract(a.translate(10.0, 0.0, 0.0)), 1000.0),
+        // Flush, not sticking out.
+        (a.subtract(solid.block(4.0, 4.0, 10.0)), 840.0),
+        (a.subtract(solid.block(4.0, 4.0, 5.0).translate(0.0, 0.0, 5.0)), 920.0),
+        (a.union(a), 1000.0),
+        (a.intersect(a), 1000.0),
+        (a.union(a.translate(30.0, 0.0, 0.0)), 2000.0),
+        (a.subtract(solid.block(4.0, 4.0, 4.0).translate(0.0, 0.0, 3.0)), 936.0),
+        (a.union(solid.empty()), 1000.0),
+        (solid.empty().union(a), 1000.0),
+    ]
+    for (s, v) in cases {
+        let got = seen(s)
+        assert got.closed
+        assert near(got.volume, v, 0.01)
+    }
+    assert a.subtract(a).triangles().is_empty()
+    assert a.intersect(a.translate(30.0, 0.0, 0.0)).is_empty()
+}
+
+test "booleans: curved parts stay closed" {
+    let ball = solid.sphere(12.0)
+    let rod = solid.cylinder(4.0, 40.0).translate(0.0, 0.0, -20.0)
+    let bead = seen(ball.subtract(rod).subtract(rod.rotate_x(90.0)).subtract(rod.rotate_y(90.0)))
+    assert bead.closed && bead.volume > 3000.0 && bead.volume < 6000.0
+    let cup = seen(solid.cylinder(20.0, 40.0).subtract(solid.cylinder(18.0, 40.0).translate(0.0, 0.0, 2.0)).union(solid.torus(10.0, 3.0).rotate_x(90.0).translate(26.0, 0.0, 20.0).subtract(solid.cylinder(19.0, 40.0))))
+    assert cup.closed
+}
+
+test "a face thinner than the weld leaves no fold behind" {
+    assert unfolded([1, 2, 3, 2]).len() < 3
+    assert unfolded([1, 2, 3, 4, 3]) == [1, 2, 3]
+    assert unfolded([5, 1, 2, 3, 4, 3, 2]) == [5, 1, 2]
+    assert unfolded([1, 2, 3, 4]) == [1, 2, 3, 4]
+    assert unfolded([2, 1, 2, 3, 4]) == [2, 3, 4]
+}
+
+test "cracks are closed, and other edges are left alone" {
+    // A tetrahedron without its last face, whose hole has a corner partway along one side.
+    let t: Vec<[u64; 3]> = [[0, 2, 1], [0, 1, 3], [1, 2, 4], [1, 4, 3], [2, 0, 3]]
+    close_cracks(mut t)
+    assert unmatched([[x[0], x[1], x[2]] for x in t]).is_empty()
+    assert t.len() == 6
+    close_cracks(mut t)
+    assert t.len() == 6
+}
+
+test "corners in one cell are all found again" {
+    let c = Corners {}
+    let (a, b) = (solid.vec3(0.00001, 0.00001, 0.00001), solid.vec3(0.00009, 0.00009, 0.00009))
+    assert corner_at(mut c, a) == 0 && corner_at(mut c, b) == 1
+    assert corner_at(mut c, a) == 0 && corner_at(mut c, b) == 1
+}

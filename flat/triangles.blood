@@ -1,0 +1,107 @@
+/// Cutting regions into triangles.
+namespace flat
+
+/// Triangles that cover the region, counterclockwise, with no corners but the region's own.
+pub fn flat.Region.triangles(r: flat.Region) -> Vec<[flat.Pt; 3]> {
+    let out: Vec<[flat.Pt; 3]> = []
+    for island in r.islands() { clip_ears(ring_of(island), mut out) }
+    out
+}
+
+/// Above zero for a corner that turns left.
+priv fn bend(ring: [flat.Pt], i: u64) -> i64 { flat.turn(ring[(i + ring.len() - 1) % ring.len()], ring[i], ring[(i + 1) % ring.len()]) }
+
+/// Whether the way from corner `i` of `ring` to `to` starts out inside it.
+priv fn starts_inside(ring: [flat.Pt], i: u64, to: flat.Pt) -> bool {
+    let (a, p, b) = (ring[(i + ring.len() - 1) % ring.len()], ring[i], ring[(i + 1) % ring.len()])
+    if bend(ring, i) > 0 { flat.turn(p, b, to) > 0 && flat.turn(p, to, a) > 0 } else { !(flat.turn(p, a, to) >= 0 && flat.turn(p, to, b) >= 0) }
+}
+
+/// Whether the way from `a` to `b` meets no edge of `ring` but at its own ends.
+priv fn is_clear(ring: [flat.Pt], a: flat.Pt, b: flat.Pt) -> bool {
+    for i in 0..ring.len() {
+        let (p, q) = (ring[i], ring[(i + 1) % ring.len()])
+        if p == a || p == b || q == a || q == b {
+            // An end in common: only a corner on the way is in the way.
+            for c in [p, q] { if c != a && c != b && on_way(a, b, c) { return false } }
+            continue
+        }
+        let (s, t) = (flat.turn(a, b, p), flat.turn(a, b, q))
+        let (u, v) = (flat.turn(p, q, a), flat.turn(p, q, b))
+        if ((s >= 0 && t <= 0) || (s <= 0 && t >= 0)) && ((u >= 0 && v <= 0) || (u <= 0 && v >= 0)) && !(s == 0 && t == 0 && !on_way(a, b, p) && !on_way(a, b, q)) { return false }
+    }
+    true
+}
+
+/// Whether `c` is exactly on the way from `a` to `b`.
+priv fn on_way(a: flat.Pt, b: flat.Pt, c: flat.Pt) -> bool {
+    flat.turn(a, b, c) == 0 && (c.x - a.x) * (c.x - b.x) + (c.y - a.y) * (c.y - b.y) < 0
+}
+
+/// The corner farthest to the right.
+priv fn rightmost(l: [flat.Pt]) -> u64 {
+    let best: u64 = 0
+    for i in 1..l.len() { if l[i].cmp(l[best]) is .Greater { best = i } }
+    best
+}
+
+/// An island's outline and holes as one ring, which goes to each hole and back on the same way.
+priv fn ring_of(island: flat.Region) -> Vec<flat.Pt> {
+    let ring = island.loops[0].clone()
+    let holes: Vec<Vec<flat.Pt>> = [l.clone() for l in island.loops[1..]]
+    // From a hole's rightmost corner, once those farther right are part of the ring, some
+    // corner of the ring is always in sight.
+    holes.sort_by { g, h => h[rightmost(h)].cmp(g[rightmost(g)]) }
+    for k in 0..holes.len() {
+        let hole = holes[k]
+        let from = rightmost(hole)
+        let m = hole[from]
+        let near: Vec<(f64, u64)> = [(flat.apart(m, ring[i]), i) for i in 0..ring.len()]
+        near.sort_by { p, q => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else { p.1.cmp(q.1) } }
+        for (_, i) in near {
+            if !(ring[i] == m || (starts_inside(ring, i, m) && is_clear(ring, ring[i], m) && (holes[k..].all { h => is_clear(h, ring[i], m) }))) { continue }
+            let next: Vec<flat.Pt> = Vec.with_capacity(ring.len() + hole.len() + 2)
+            for p in ring[..i + 1] { next.push(p) }
+            for j in 0..hole.len() + 1 { next.push(hole[(from + j) % hole.len()]) }
+            for p in ring[i..] { next.push(p) }
+            ring = next
+            break
+        }
+    }
+    ring
+}
+
+/// Whether a corner of the ring other than those at `a`, `b` and `c` is in their triangle.
+priv fn is_ear(ring: [flat.Pt], a: flat.Pt, b: flat.Pt, c: flat.Pt) -> bool {
+    let (lo_x, hi_x) = (std.num.min(a.x, std.num.min(b.x, c.x)), std.num.max(a.x, std.num.max(b.x, c.x)))
+    for p in ring {
+        if p.x < lo_x || p.x > hi_x || p == a || p == b || p == c { continue }
+        if flat.turn(a, b, p) >= 0 && flat.turn(b, c, p) >= 0 && flat.turn(c, a, p) >= 0 { return false }
+    }
+    true
+}
+
+priv fn clip_ears(move ring: Vec<flat.Pt>, mut out: Vec<[flat.Pt; 3]>) {
+    let at: u64 = 0
+    // How many corners in a row weren't ears.
+    let idle: u64 = 0
+    while ring.len() > 3 {
+        let n = ring.len()
+        let i = at % n
+        let (a, b, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n])
+        let size = flat.turn(a, b, c)
+        // When rounding has left no ear at all, any corner that turns left has to do.
+        if size == 0 || (size > 0 && (idle > n || is_ear(ring, a, b, c))) {
+            if size > 0 { out.push([a, b, c]) }
+            let _ = ring.remove(i) ?? b
+            idle = 0
+            // Skipping one makes rounder triangles than a fan.
+            at = i + 1
+            continue
+        }
+        idle += 1
+        at = i + 1
+        if idle > 2 * n { return }
+    }
+    if ring.len() == 3 && flat.turn(ring[0], ring[1], ring[2]) > 0 { out.push([ring[0], ring[1], ring[2]]) }
+}

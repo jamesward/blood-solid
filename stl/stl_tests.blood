@@ -1,0 +1,68 @@
+namespace stl
+
+priv fn p(x: f32, y: f32, z: f32) -> stl.Point { stl.Point { x, y, z } }
+
+/// The corner of a unit cube: volume 1/6.
+priv fn corner() -> Vec<stl.Triangle> {
+    let (o, x, y, z) = (p(0.0f32, 0.0f32, 0.0f32), p(1.0f32, 0.0f32, 0.0f32), p(0.0f32, 1.0f32, 0.0f32), p(0.0f32, 0.0f32, 1.0f32))
+    [stl.Triangle { a: o, b: y, c: x }, stl.Triangle { a: o, b: x, c: z }, stl.Triangle { a: o, b: z, c: y }, stl.Triangle { a: x, b: y, c: z }]
+}
+
+test "a file read back reports the same shape" {
+    let file = stl.encode(corner())
+    assert file.len() == 84 + 4 * 50
+    let r = stl.report(stl.decode(file)?)
+    assert r.triangles == 4 && r.watertight
+    assert std.f64.abs(r.volume - 1.0 / 6.0) < 0.000001
+    assert r.min == p(0.0f32, 0.0f32, 0.0f32) && r.max == p(1.0f32, 1.0f32, 1.0f32)
+}
+
+test "a missing or turned triangle isn't watertight" {
+    let open = corner()
+    let _ = open.pop()?
+    assert !stl.report(open).watertight
+    let turned = corner()
+    let t = turned[3]
+    turned[3] = stl.Triangle { a: t.b, b: t.a, c: t.c }
+    assert !stl.report(turned).watertight
+    assert !stl.report([]).watertight
+}
+
+test "bad files are refused" {
+    let file = stl.encode(corner())
+    assert (try stl.decode([])) is .Err(.Malformed)
+    assert (try stl.decode(file.view_of()[0..200])) is .Err(.Malformed)
+    // A count of 4 billion with no triangles behind it.
+    let huge = std.bytes.Bytes.new()
+    for _ in 0..84u64 { huge.push_byte(255) }
+    assert (try stl.decode(huge)) is .Err(.Malformed)
+    let nan = file.view_of().to_vec()
+    for i in 96..100u64 { nan[i] = 255 }
+    assert (try stl.decode(nan)) is .Err(.NotFinite)
+}
+
+test "parts are told apart, wherever their triangles are" {
+    let far = [stl.Triangle { a: p(t.a.x + 9.0, t.a.y, t.a.z), b: p(t.b.x + 9.0, t.b.y, t.b.z), c: p(t.c.x + 9.0, t.c.y, t.c.z) } for t in corner()]
+    let both: Vec<stl.Triangle> = []
+    for i in 0..4u64 {
+        both.push(corner()[i])
+        both.push(far[i])
+    }
+    // They're as large as each other, so either may come first.
+    let parts = stl.parts(both)
+    assert parts.len() == 2 && parts.any({ q => q == [0, 2, 4, 6] }) && parts.any({ q => q == [1, 3, 5, 7] })
+    assert stl.parts([]).is_empty()
+}
+
+test "the closest two parts, and none when they're far apart" {
+    let two: fn(f32) -> Vec<stl.Triangle> = { x =>
+        let out = corner()
+        for t in corner() { out.push(stl.Triangle { a: p(t.a.x + x, t.a.y, t.a.z), b: p(t.b.x + x, t.b.y, t.b.z), c: p(t.c.x + x, t.c.y, t.c.z) }) }
+        out
+    }
+    let wide = stl.report(corner()).max.x
+    let near = two(wide + 0.25f32)
+    assert std.f64.abs(stl.closest(near, stl.parts(near), 1.0).get()?.distance - 0.25) < 0.001
+    let far = two(wide + 2.0f32)
+    assert stl.closest(far, stl.parts(far), 1.0).is_none()
+}

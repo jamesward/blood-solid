@@ -1,0 +1,129 @@
+namespace solid
+
+/// The area of a sketch, by the volume of a plate of it.
+priv fn plate(s: solid.Sketch) -> Seen { seen(s.extrude(1.0)) }
+
+test "sketches: holes, rounding, and the volume they make" {
+    let ring = solid.circle(10.0).subtract(solid.rect(6.0, 4.0))
+    let r = plate(ring)
+    assert r.closed && near(r.volume, std.f64.PI * 100.0 - 24.0, 2.0)
+    let square = solid.rect(20.0, 10.0).round(3.0)
+    let q = plate(square)
+    assert q.closed && near(q.volume, 200.0 - (4.0 - std.f64.PI) * 9.0, 0.5) && near(q.size.x, 20.0, 0.01)
+    assert plate(solid.rect(10.0, 10.0).grow(-2.0)).volume == 36.0
+    // Moving, turning and mirroring keep the area.
+    let l = solid.polygon([(0.0, 0.0), (20.0, 0.0), (20.0, 5.0), (5.0, 5.0), (5.0, 20.0), (0.0, 20.0)])
+    assert near(plate(l.translate(30.0, -4.0).rotate(33.0).mirror_x().mirror_y()).volume, 175.0, 0.05)
+    assert near(plate(l.scale(2.0, 0.5)).volume, 175.0, 0.001)
+    assert solid.rect(4.0, 4.0).subtract(solid.rect(5.0, 5.0)).is_empty()
+    assert solid.no_sketch().extrude(3.0).is_empty()
+}
+
+test "twist: closed, about the same volume, and tapering to the size asked for" {
+    let t = seen(solid.rect(20.0, 20.0).round(3.0).twist(40.0, 90.0, 1.0))
+    assert t.closed
+    assert near(t.volume, 40.0 * (400.0 - (4.0 - std.f64.PI) * 9.0), 60.0)
+    let c = seen(solid.rect(20.0, 20.0).twist(30.0, 0.0, 0.5))
+    assert c.closed && near(c.volume, 30.0 / 3.0 * (400.0 + 200.0 + 100.0), 1.0)
+}
+
+test "revolve a sketch: a tube, and one that crosses the axis" {
+    let tube = seen(solid.rect(2.0, 10.0).translate(9.0, 5.0).revolve())
+    assert tube.closed && near(tube.volume, std.f64.PI * 36.0 * 10.0, 12.0)
+    let rod = seen(solid.rect(10.0, 10.0).revolve())
+    assert rod.closed && near(rod.volume, std.f64.PI * 250.0, 12.0)
+}
+
+test "gears: closed, the right size, and two of them mesh without touching" {
+    let (a, b) = (solid.gear(20, 2.0), solid.gear(13, 2.0))
+    let g = plate(a)
+    assert g.closed
+    assert near(g.size.x, 44.0, 0.2) && near(g.volume, std.f64.PI * 400.0, 50.0)
+    for step in 0..6u64 {
+        let by = step.to_f64() * 3.0
+        // A tooth of one points at the other, which has a gap there.
+        let there = b.rotate(180.0 + 180.0 / 13.0 - by * 20.0 / 13.0).translate(33.0, 0.0)
+        let both = a.rotate(by).intersect(there)
+        assert both.is_empty() || plate(both).volume < 0.02
+    }
+}
+
+test "text: every letter makes a solid of the right height, and lines go down" {
+    for (letter, _) in GLYPHS { assert plate(solid.text(letter, 8.0)).closed }
+    assert plate(solid.text("ÄÉîñåšß", 8.0)).closed
+    let h = plate(solid.text("H", 8.0))
+    assert near(h.size.y, 8.0, 0.05)
+    let two = plate(solid.text("Hello\nworld", 8.0))
+    assert two.closed && two.size.y > 17.0 && two.size.x > 20.0
+    assert solid.text(" ", 8.0).is_empty() && solid.text("", 8.0).is_empty()
+    // The first line is the upper one.
+    assert solid.text("H\n ", 8.0).bounds().0.1 > 0.0
+}
+
+test "hull: rounded and chamfered boxes" {
+    let p = seen(solid.pebble(30.0, 20.0, 10.0, 3.0))
+    assert p.closed
+    assert near(p.size.x, 30.0, 0.01) && near(p.size.z, 10.0, 0.01) && near(p.volume, 5572.6, 30.0)
+    let c = seen(solid.chamfered_block(20.0, 20.0, 20.0, 2.0))
+    assert c.closed && near(c.size.y, 20.0, 0.0001) && c.volume > 7500.0 && c.volume < 7600.0
+    let same = seen(solid.hull([solid.block(10.0, 10.0, 10.0), solid.block(2.0, 2.0, 2.0)]))
+    assert same.closed && near(same.volume, 1000.0, 0.0001)
+    assert solid.hull([]).is_empty()
+}
+
+test "threads: a bolt and its nut are closed, and the nut fits" {
+    let bolt = solid.thread(8.0, 1.25, 16.0)
+    let b = seen(bolt)
+    assert b.closed && near(b.size.x, 8.0, 0.05) && near(b.size.z, 16.0, 0.0001)
+    assert b.volume > std.f64.PI * 11.0 * 16.0 && b.volume < std.f64.PI * 16.0 * 16.0
+    let nut = solid.prism(6, 7.5, 6.5).subtract(solid.thread(8.4, 1.25, 20.0).translate(0.0, 0.0, -5.0))
+    let n = seen(nut)
+    assert n.closed && n.volume > 400.0
+    // The nut was cut with a thread that began 5 below, four whole turns, so the bolt goes through.
+    let clash = nut.intersect(bolt.translate(0.0, 0.0, -5.0))
+    assert seen(clash).volume < 0.5
+}
+
+test "knurl: closed, and as wide as asked for" {
+    let k = seen(solid.knurl(10.0, 12.0, 24, 1.0))
+    assert k.closed && near(k.size.x, 20.0, 0.2) && near(k.size.z, 12.0, 0.0001)
+    assert k.volume > std.f64.PI * 81.0 * 12.0 * 0.98 && k.volume < std.f64.PI * 100.0 * 12.0
+}
+
+test "a ring gear is closed, and small and large gears run in it without touching" {
+    let ring = solid.ring_gear(48, 2.0, 4.0)
+    assert plate(ring).closed
+    for n in [8u64, 12, 13, 24] {
+        let out = (48 - n).to_f64()
+        for step in 0..5u64 {
+            // Both turn the same way, at speeds as their teeth.
+            let by = step.to_f64() * 1.6
+            let wheel = solid.gear(n, 2.0).rotate(by * 48.0 / n.to_f64()).translate(out, 0.0)
+            let both = ring.rotate(by).intersect(wheel)
+            assert both.is_empty() || plate(both).volume < 0.02
+        }
+    }
+}
+
+test "strokes, circles and rows of things" {
+    let l = plate(solid.stroke([(0.0, 0.0), (20.0, 0.0), (20.0, 10.0)], 2.0))
+    assert l.closed && near(l.size.x, 22.0, 0.05) && near(l.volume, 60.0 + std.f64.PI * 0.75 + 1.0, 1.0)
+    let bolt = solid.circle(1.0).translate(10.0, 0.0)
+    assert near(plate(bolt.around(6)).volume, 6.0 * std.f64.PI, 0.3)
+    assert near(plate(bolt.row(3, 5.0, 0.0)).size.x, 12.0, 0.02)
+    let post = solid.block(2.0, 2.0, 3.0).translate(10.0, 0.0, 0.0)
+    let posts = seen(post.around(4).union(post.row(2, 0.0, 0.0, 5.0)))
+    assert posts.closed && near(posts.volume, 60.0, 0.001) && near(posts.size.z, 8.0, 0.0001)
+}
+
+test "a vase with a belly is closed and as large as it should be, and so is an outline that crosses itself" {
+    let vase = seen(solid.rect(20.0, 20.0).form(30.0, 60) { t => (1.0 + 0.5 * std.f64.sin(t * std.f64.PI), 90.0 * t) })
+    // The integral of 400 * (1 + sin / 2)^2 over the height.
+    assert vase.closed && near(vase.volume, 12_000.0 * (1.0 + 2.0 / std.f64.PI + 0.125), 60.0)
+    let cup = seen(solid.rect(20.0, 20.0).vessel(30.0, 40, 2.0, 3.0) { t => (1.0, 60.0 * t) })
+    assert cup.closed && near(cup.volume, 12_000.0 - 256.0 * 27.0, 40.0) && near(cup.size.z, 30.0, 0.0001)
+    let straight = seen(solid.circle(10.0).subtract(solid.circle(3.0)).vessel(20.0, 1, 1.0, 2.0) { _ => (1.0, 0.0) })
+    assert straight.closed
+    let bow = plate(solid.polygon([(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)]))
+    assert bow.closed && near(bow.volume, 50.0, 0.01)
+}

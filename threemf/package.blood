@@ -1,0 +1,9 @@
+Package {
+    name: "threemf"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "stl", caps: [] }
+        Dep { name: "zip", source: .Blood, caps: [] }
+    ]
+}

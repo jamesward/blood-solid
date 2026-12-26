@@ -1,0 +1,165 @@
+/// 3MF, the format that slicers prefer: unlike STL it says that its numbers are millimetres,
+/// and its triangles share their corners, so nothing has to be guessed or stitched.
+namespace threemf
+
+priv const TYPES: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/></Types>\n"
+priv const RELATIONS: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/></Relationships>\n"
+
+/// Text for an XML element or attribute. Characters that XML can't hold become spaces.
+priv fn escaped(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if c == 38 { out.push("&amp;") } else if c == 60 { out.push("&lt;") } else if c == 62 { out.push("&gt;") } else if c == 34 { out.push("&quot;") } else if c < 32 || c == 0xfffe || c == 0xffff { out.push(" ") } else { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
+/// An edge of a triangle: its lesser corner and its greater one, each with the number of the
+/// triangle's corner there, and whether the triangle runs from the lesser to the greater.
+@derive(Copy)
+priv struct Side { lo: stl.Point, hi: stl.Point, at_lo: u64, at_hi: u64, up: bool, turn: f64 }
+
+/// The side from corner `p` to corner `q`, with `r` across from it. `turn` is the direction in
+/// which the triangle leaves the edge, as an angle about it.
+priv fn side(p: stl.Point, q: stl.Point, r: stl.Point, at_p: u64, at_q: u64) -> Side {
+    let up = p.cmp(q) is .Less
+    let (lo, hi) = if up { (p, q) } else { (q, p) }
+    let (ex, ey, ez) = ((hi.x - lo.x).to_f64(), (hi.y - lo.y).to_f64(), (hi.z - lo.z).to_f64())
+    let size = std.f64.sqrt(ex * ex + ey * ey + ez * ez)
+    let (rx, ry, rz) = ((r.x - lo.x).to_f64(), (r.y - lo.y).to_f64(), (r.z - lo.z).to_f64())
+    // Two directions across the edge, the same for every triangle on it.
+    let (ax, ay, az) = if std.f64.abs(ex) < 0.6 * size { (0.0f64, ez, -ey) } else { (-ez, 0.0f64, ex) }
+    let (bx, by, bz) = (ey * az - ez * ay, ez * ax - ex * az, ex * ay - ey * ax)
+    let turn = std.f64.atan2((rx * bx + ry * by + rz * bz) / size, rx * ax + ry * ay + rz * az)
+    Side { lo, hi, at_lo: if up { at_p } else { at_q }, at_hi: if up { at_q } else { at_p }, up, turn }
+}
+
+priv fn root(mut parents: Vec<u64>, i: u64) -> u64 {
+    let at = i
+    while parents[at] != at {
+        parents[at] = parents[parents[at]]
+        at = parents[at]
+    }
+    at
+}
+
+/// For each corner of each triangle, a corner that stands for all those it's one with: those
+/// at the same place on triangles that are joined there edge to edge. Parts that only touch
+/// along an edge keep corners of their own, since the format wants two triangles at each edge.
+priv fn joined(triangles: [stl.Triangle]) -> Vec<u64> {
+    let sides: Vec<Side> = Vec.with_capacity(triangles.len() * 3)
+    for i in 0..triangles.len() {
+        let t = triangles[i]
+        sides.push(side(t.a, t.b, t.c, i * 3, i * 3 + 1))
+        sides.push(side(t.b, t.c, t.a, i * 3 + 1, i * 3 + 2))
+        sides.push(side(t.c, t.a, t.b, i * 3 + 2, i * 3))
+    }
+    sides.sort_by { p, q => match p.lo.cmp(q.lo) { .Equal => p.hi.cmp(q.hi), o => o } }
+    let parents = [i for i in 0..triangles.len() * 3]
+    let from: u64 = 0
+    while from < sides.len() {
+        let to = from + 1
+        while to < sides.len() && sides[to].lo == sides[from].lo && sides[to].hi == sides[from].hi { to += 1 }
+        for i in from..to {
+            let s = sides[i]
+            if !s.up { continue }
+            // The other face of the same material is the first one met turning inwards.
+            let best: Option<(f64, u64)> = .None
+            for k in from..to {
+                if sides[k].up { continue }
+                let between = std.f64.rem_euclid(s.turn - sides[k].turn, 2.0 * std.f64.PI)
+                if best is .Some((least, _)) && least <= between { continue }
+                best = .Some((between, k))
+            }
+            if best is .Some((_, k)) {
+                let (p, q) = (root(mut parents, s.at_lo), root(mut parents, sides[k].at_lo))
+                parents[p] = q
+                let (v, w) = (root(mut parents, s.at_hi), root(mut parents, sides[k].at_hi))
+                parents[v] = w
+            }
+        }
+        from = to
+    }
+    [root(mut parents, i) for i in 0..triangles.len() * 3]
+}
+
+/// Some triangles, and the box around them seen from above.
+priv struct Group { triangles: Vec<u64>, box: stl.Report }
+
+/// Which triangles make which object. Parts with room between them are objects of their own, for
+/// a slicer to arrange or leave out; parts whose boxes overlap, such as a hinge's or a hollow
+/// and what's around it, stay together. If something floats, or with
+/// more than a few, such as loose letters, everything is one object: a slicer
+/// would let what floats down to the bed.
+priv fn objects(triangles: [stl.Triangle]) -> Vec<Vec<u64>> {
+    let whole: Vec<Vec<u64>> = [[i for i in 0..triangles.len()]]
+    let parts = stl.parts(triangles)
+    if parts.len() < 2 || parts.len() > 200 { return whole }
+    let floor = stl.report(triangles).min.z
+    let groups: Vec<Group> = []
+    for part in parts {
+        let all = part.clone()
+        let box = stl.report([triangles[i] for i in all])
+        // Growing may reach a group that was passed already, so this starts again after each.
+        let k: u64 = 0
+        while k < groups.len() {
+            let b = groups[k].box
+            if box.min.x < b.max.x && b.min.x < box.max.x && box.min.y < b.max.y && b.min.y < box.max.y {
+                let g = groups.swap_remove(k) ?? break
+                for i in g.triangles { all.push(i) }
+                box = stl.report([triangles[i] for i in all])
+                k = 0
+            } else { k += 1 }
+        }
+        groups.push(Group { triangles: all, box })
+    }
+    if groups.len() > 16 { return whole }
+    for g in groups { if g.box.min.z > floor + 0.01f32 { return whole } }
+    [g.triangles.clone() for g in groups]
+}
+
+/// The corners, then the triangles by their corners' numbers.
+priv fn add_mesh(mut out: str, solid: [stl.Triangle]) {
+    let same = joined(solid)
+    let number: Vec<u64> = Vec.filled(same.len(), 0)
+    out.push("<mesh>\n<vertices>\n")
+    let count: u64 = 0
+    for i in 0..same.len() {
+        if same[i] != i { continue }
+        let t = solid[i / 3]
+        let at = if i % 3 == 0 { t.a } else if i % 3 == 1 { t.b } else { t.c }
+        out.push("<vertex x=\"${at.x}\" y=\"${at.y}\" z=\"${at.z}\"/>\n")
+        number[i] = count
+        count += 1
+    }
+    out.push("</vertices>\n<triangles>\n")
+    for i in 0..solid.len() { out.push("<triangle v1=\"${number[same[i * 3]]}\" v2=\"${number[same[i * 3 + 1]]}\" v3=\"${number[same[i * 3 + 2]]}\"/>\n") }
+    out.push("</triangles>\n</mesh>")
+}
+
+/// The model part. Triangles that have shrunk to a line are left out, as the format demands.
+pub fn threemf.model_xml(triangles: [stl.Triangle], name: str) -> str {
+    let solid = [t for t in triangles if t.a != t.b && t.b != t.c && t.c != t.a]
+    let parts = objects(solid)
+    let title = escaped(name)
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n<metadata name=\"Title\">${title}</metadata>\n<metadata name=\"Application\">blood-cad</metadata>\n<resources>"
+    for i in 0..parts.len() {
+        let label = if parts.len() == 1 { "" } else { ", part ${i + 1}" }
+        out.push("<object id=\"${i + 1}\" type=\"model\" name=\"${title}${label}\">")
+        add_mesh(mut out, [solid[k] for k in parts[i]])
+        out.push("</object>\n")
+    }
+    out.push("</resources>\n<build>")
+    for i in 0..parts.len() { out.push("<item objectid=\"${i + 1}\"/>") }
+    out.push("</build>\n</model>\n")
+    out
+}
+
+/// The file. It fails only when it would be too large for a ZIP archive.
+pub fn threemf.encode(triangles: [stl.Triangle], name: str) -> Vec<u8> fails { zip.Error } {
+    let archive = zip.Archive.new()
+    archive.put("[Content_Types].xml", std.bytes.of_str(TYPES), .Deflated)?
+    archive.put("_rels/.rels", std.bytes.of_str(RELATIONS), .Deflated)?
+    archive.put("3D/3dmodel.model", std.bytes.of_str(threemf.model_xml(triangles, name)), .Deflated)?
+    archive.to_bytes()
+}

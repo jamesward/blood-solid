@@ -1,0 +1,194 @@
+/// Binary STL, written, read and checked. A file is untrusted: reading one fails, never traps.
+namespace stl
+
+/// The bytes before the triangles: an 80-byte comment and their count.
+pub const stl.HEADER: u64 = 84
+/// The bytes of a triangle: its normal, three corners, and two bytes nobody uses.
+pub const stl.STRIDE: u64 = 50
+
+@derive(Copy, std.Show, std.Eq)
+pub enum stl.Error {
+    /// Not a binary STL file, or cut short.
+    Malformed,
+    /// A coordinate is infinite or not a number.
+    NotFinite,
+}
+
+@derive(Copy, std.Eq, std.Ord, std.Show)
+pub struct stl.Point { pub x: f32, pub y: f32, pub z: f32 }
+
+@derive(Copy)
+pub struct stl.Triangle { pub a: stl.Point, pub b: stl.Point, pub c: stl.Point }
+
+/// The direction the triangle faces, with length 1, or 0 for a flat one.
+pub fn stl.Triangle.normal(t: stl.Triangle) -> stl.Point {
+    let (ux, uy, uz) = (t.b.x - t.a.x, t.b.y - t.a.y, t.b.z - t.a.z)
+    let (vx, vy, vz) = (t.c.x - t.a.x, t.c.y - t.a.y, t.c.z - t.a.z)
+    let (x, y, z) = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+    let size = std.f32.sqrt(x * x + y * y + z * z)
+    if size > 0.0f32 { stl.Point { x: x / size, y: y / size, z: z / size } } else { stl.Point { x: 0.0f32, y: 0.0f32, z: 0.0f32 } }
+}
+
+priv fn push_point(mut out: std.bytes.Bytes, p: stl.Point) {
+    // Adding zero turns -0 into 0, so that equal corners have equal bytes.
+    for v in [p.x, p.y, p.z] { out.push_u32_le(std.f32.to_bits(v + 0.0f32)) }
+}
+
+pub fn stl.encode(triangles: [stl.Triangle]) -> std.bytes.Bytes
+    requires triangles.len() <= 0xffffffff {
+    let out = std.bytes.Bytes.with_capacity(stl.HEADER + triangles.len() * stl.STRIDE)
+    // The comment mustn't start with "solid", which marks a text STL.
+    out.push_str("Binary STL, millimetres")
+    while out.len() < 80 { out.push_byte(0) }
+    out.push_u32_le(triangles.len().to_u32())
+    for t in triangles {
+        push_point(mut out, t.normal())
+        push_point(mut out, t.a)
+        push_point(mut out, t.b)
+        push_point(mut out, t.c)
+        out.push_u16_le(0)
+    }
+    out
+}
+
+priv fn point_at(file: [u8], at: u64) -> stl.Point {
+    stl.Point {
+        x: std.f32.from_bits(std.bytes.load_u32_le(file, at)),
+        y: std.f32.from_bits(std.bytes.load_u32_le(file, at + 4)),
+        z: std.f32.from_bits(std.bytes.load_u32_le(file, at + 8)),
+    }
+}
+
+pub fn stl.decode(file: [u8]) -> Vec<stl.Triangle> fails { stl.Error } {
+    if file.len() < stl.HEADER { fail .Malformed }
+    let count = std.bytes.load_u32_le(file, 80).to_u64()
+    if file.len() != stl.HEADER + count * stl.STRIDE { fail .Malformed }
+    let out: Vec<stl.Triangle> = Vec.with_capacity(count)
+    for i in 0..count {
+        // Past the stored normal, which many programs write wrong.
+        let at = stl.HEADER + i * stl.STRIDE + 12
+        let t = stl.Triangle { a: point_at(file, at), b: point_at(file, at + 12), c: point_at(file, at + 24) }
+        for p in [t.a, t.b, t.c] {
+            if !std.f32.is_finite(p.x) || !std.f32.is_finite(p.y) || !std.f32.is_finite(p.z) { fail .NotFinite }
+        }
+        out.push(t)
+    }
+    out
+}
+
+/// What a person wants to know before printing.
+@derive(Copy, std.Show)
+pub struct stl.Report {
+    pub triangles: u64
+    /// The box around it, in mm.
+    pub min: stl.Point
+    pub max: stl.Point
+    /// In cubic millimetres.
+    pub volume: f64
+    /// Whether no edge is open: each has as many triangles that run along it one way as the other.
+    pub watertight: bool
+}
+
+/// An edge from its lesser corner to its greater, and which way a triangle runs along it.
+@derive(Copy)
+priv struct Side { lo: stl.Point, hi: stl.Point, dir: i64 }
+
+priv fn side(a: stl.Point, b: stl.Point) -> Side {
+    if a.cmp(b) is .Less { Side { lo: a, hi: b, dir: 1 } } else { Side { lo: b, hi: a, dir: -1 } }
+}
+
+pub fn stl.report(triangles: [stl.Triangle]) -> stl.Report {
+    let zero = stl.Point { x: 0.0f32, y: 0.0f32, z: 0.0f32 }
+    if triangles.is_empty() { return stl.Report { triangles: 0, min: zero, max: zero, volume: 0.0, watertight: false } }
+    let (min, max) = (triangles[0].a, triangles[0].a)
+    let volume = 0.0
+    let sides: Vec<Side> = Vec.with_capacity(triangles.len() * 3)
+    for t in triangles {
+        for p in [t.a, t.b, t.c] {
+            min = stl.Point { x: std.f32.min(min.x, p.x), y: std.f32.min(min.y, p.y), z: std.f32.min(min.z, p.z) }
+            max = stl.Point { x: std.f32.max(max.x, p.x), y: std.f32.max(max.y, p.y), z: std.f32.max(max.z, p.z) }
+        }
+        let (ax, ay, az) = (t.a.x.to_f64(), t.a.y.to_f64(), t.a.z.to_f64())
+        let (bx, by, bz) = (t.b.x.to_f64(), t.b.y.to_f64(), t.b.z.to_f64())
+        let (cx, cy, cz) = (t.c.x.to_f64(), t.c.y.to_f64(), t.c.z.to_f64())
+        volume += (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)) / 6.0
+        sides.push(side(t.a, t.b))
+        sides.push(side(t.b, t.c))
+        sides.push(side(t.c, t.a))
+    }
+    // Sorted rather than hashed: the corners are chosen by whoever made the file.
+    sides.sort_by { x, y => match x.lo.cmp(y.lo) { .Equal => x.hi.cmp(y.hi), o => o } }
+    let watertight = true
+    let sum: i64 = 0
+    for i in 0..sides.len() {
+        sum += sides[i].dir
+        let last = i + 1 == sides.len() || sides[i].lo != sides[i + 1].lo || sides[i].hi != sides[i + 1].hi
+        if last {
+            if sum != 0 { watertight = false }
+            sum = 0
+        }
+    }
+    stl.Report { triangles: triangles.len(), min, max, volume, watertight }
+}
+
+/// The parts of a model that nothing connects, as the numbers of their triangles, the largest
+/// first. A hollow belongs to the part around it.
+pub fn stl.parts(triangles: [stl.Triangle]) -> Vec<Vec<u64>> {
+    let all: Vec<Shell> = []
+    for numbers in shells(triangles) {
+        let report = stl.report([triangles[i] for i in numbers])
+        all.push(Shell { numbers: numbers.clone(), report })
+    }
+    all.sort_by { a, b => if std.f64.abs(a.report.volume) > std.f64.abs(b.report.volume) { .Less } else if std.f64.abs(a.report.volume) < std.f64.abs(b.report.volume) { .Greater } else { .Equal } }
+    let kept: Vec<Shell> = []
+    for s in all {
+        let around: Option<u64> = .None
+        if s.report.volume < 0.0 {
+            // The last one that fits is the smallest.
+            for k in 0..kept.len() { if within(s.report, kept[k].report) { around = .Some(k) } }
+        }
+        if around is .Some(k) { for i in s.numbers { kept[k].numbers.push(i) } } else { kept.push(s.clone()) }
+    }
+    [s.numbers.clone() for s in kept]
+}
+
+priv struct Shell { numbers: Vec<u64>, report: stl.Report }
+
+/// Whether the box of `a` is in the box of `b`.
+priv fn within(a: stl.Report, b: stl.Report) -> bool {
+    a.min.x >= b.min.x && a.min.y >= b.min.y && a.min.z >= b.min.z && a.max.x <= b.max.x && a.max.y <= b.max.y && a.max.z <= b.max.z
+}
+
+/// Triangles that share corners, as their numbers.
+priv fn shells(triangles: [stl.Triangle]) -> Vec<Vec<u64>> {
+    let corners: Vec<(stl.Point, u64)> = Vec.with_capacity(triangles.len() * 3)
+    for i in 0..triangles.len() { for p in [triangles[i].a, triangles[i].b, triangles[i].c] { corners.push((p, i)) } }
+    corners.sort_by { x, y => x.0.cmp(y.0) }
+    // Each triangle points to another of its part, the last to itself.
+    let next = [i for i in 0..triangles.len()]
+    for i in 1..corners.len() {
+        if corners[i].0 != corners[i - 1].0 { continue }
+        let (a, b) = (last(mut next, corners[i].1), last(mut next, corners[i - 1].1))
+        next[std.num.max(a, b)] = std.num.min(a, b)
+    }
+    let out: Vec<Vec<u64>> = []
+    let which: Vec<u64> = Vec.filled(triangles.len(), 0)
+    for i in 0..triangles.len() {
+        let first = last(mut next, i)
+        if first == i {
+            which[i] = out.len()
+            out.push([])
+        }
+        out[which[first]].push(i)
+    }
+    out
+}
+
+priv fn last(mut next: Vec<u64>, i: u64) -> u64 {
+    let at = i
+    while next[at] != at {
+        next[at] = next[next[at]]
+        at = next[at]
+    }
+    at
+}

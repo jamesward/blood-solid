@@ -1,0 +1,35 @@
+This is a Blood workspace: `blood-solid`, packages for making 3D-printable solids and their files.
+Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics.
+
+## Skills
+
+Follow the `zen-of-projects` Skill (its "Blood Projects" section); this file records only project facts and exceptions. For the Blood language, follow the `blood` Skill; for design, domain modeling, effects and testing strategy, follow `zen-of-james`. They come from the MCP servers in `.mcp.json`. Read the relevant ones before working.
+
+## MCP
+
+`skills` and `blood-skill`, in `.mcp.json` (enabled in `.claude/settings.json`) and `.kiro/settings/mcp.json`. In Claude Code their tools may be deferred: load them with ToolSearch.
+
+## Build and test
+
+```bash
+blood pkg fetch && blood check && blood lint && blood test
+```
+
+## Layout
+
+- `solid/`: the modelling library. `boolean.blood` combines solids, `mesh.blood` makes triangles, `sketch.blood` has the 2D shapes, and `shapes.blood`, `text.blood` and `thread.blood` the rest.
+- `flat/`: polygons in whole micrometres (`flat.Region`: union, offset, triangles). `solid`'s sketches are built on it.
+- `stl/`, `threemf/`: the file formats. `stl.Triangle` is what other packages take.
+
+## Rules
+
+- Every package keeps `caps: []`: programs run them on untrusted input, and in WebAssembly.
+- `blood-cad` and `bloodletter` depend on these packages, and every model written for `blood-cad` calls `solid`. Renaming or removing a public function breaks them.
+- A solid's triangles share every edge with exactly one other. New shapes get a test for that, as in `solid/solid_tests.blood`.
+- The outlines of a `flat.Region` never cross or lose their direction (inside on the left). New geometry gets a test against points or areas, as in `flat/region_tests.blood`.
+- The README's example has its test in `solid/readme_tests.blood`.
+- Keep `blood lint` free of findings.
+
+## Maintenance routine
+
+`.factory/MAINTENANCE.md`, run by a scheduled routine.

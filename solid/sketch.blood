@@ -1,0 +1,297 @@
+/// `solid.Sketch`: a flat shape, with holes if need be, to be pulled up or spun into a solid.
+/// Combining and rounding flat shapes is much faster than doing the same to solids.
+namespace solid
+
+/// A flat area in the plane of x and y. Every operation returns a new one.
+pub struct solid.Sketch { priv area: flat.Region }
+
+priv fn um(mm: f64) -> i64 { std.f64.round(mm * 1_000.0).to_i64() }
+
+/// Outlines as they come, which may overlap.
+priv fn sketched(loops: [Vec<flat.Pt>]) -> solid.Sketch {
+    let edges: Vec<flat.Edge> = []
+    for l in loops {
+        let ccw = flat.twice_area(l) > 0
+        for i in 0..l.len() {
+            let (p, q) = (l[i], l[(i + 1) % l.len()])
+            if p != q { edges.push(if ccw { flat.Edge { a: p, b: q, second: false } } else { flat.Edge { a: q, b: p, second: false } }) }
+        }
+    }
+    solid.Sketch { area: flat.resolve(move edges, .Union) }
+}
+
+/// The area inside an outline of `(x, y)` points. It closes itself, may be concave or cross
+/// itself, and may run either way round.
+pub fn solid.polygon(points: [(f64, f64)]) -> solid.Sketch
+    requires points.len() >= 3 {
+    let line = [flat.pt(um(x), um(y)) for (x, y) in points]
+    // Where it crosses itself, part of it runs the other way round.
+    let back: Vec<flat.Pt> = [line[line.len() - 1 - i] for i in 0..line.len()]
+    solid.Sketch { area: wound(line).union(wound(back)) }
+}
+
+/// What an outline runs around counterclockwise.
+priv fn wound(line: [flat.Pt]) -> flat.Region {
+    let edges: Vec<flat.Edge> = []
+    for i in 0..line.len() {
+        let (p, q) = (line[i], line[(i + 1) % line.len()])
+        if p != q { edges.push(flat.Edge { a: p, b: q, second: false }) }
+    }
+    flat.resolve(move edges, .Union)
+}
+
+/// A rectangle centred on the origin.
+pub fn solid.rect(width: f64, depth: f64) -> solid.Sketch
+    requires width > 0.0 && depth > 0.0 {
+    let (x, y) = (width / 2.0, depth / 2.0)
+    solid.polygon([(-x, -y), (x, -y), (x, y), (-x, y)])
+}
+
+/// A disc centred on the origin.
+pub fn solid.circle(radius: f64) -> solid.Sketch
+    requires radius > 0.0 { solid.polygon(round_points(solid.sides_for(radius), radius)) }
+
+/// A sketch with nothing in it: the start of a loop that adds parts with `union`.
+pub fn solid.no_sketch() -> solid.Sketch { solid.Sketch { area: flat.Region.none() } }
+
+pub fn solid.Sketch.is_empty(s: solid.Sketch) -> bool { s.area.is_empty() }
+
+/// The box around it: its least and greatest x and y. All zero when it's empty.
+pub fn solid.Sketch.bounds(s: solid.Sketch) -> ((f64, f64), (f64, f64)) {
+    if s.is_empty() { return ((0.0, 0.0), (0.0, 0.0)) }
+    let (lo, hi) = s.area.bounds()
+    ((lo.x.to_f64() / 1_000.0, lo.y.to_f64() / 1_000.0), (hi.x.to_f64() / 1_000.0, hi.y.to_f64() / 1_000.0))
+}
+
+pub fn solid.Sketch.union(a: solid.Sketch, b: solid.Sketch) -> solid.Sketch { solid.Sketch { area: a.area.union(b.area) } }
+/// `a` without `b`.
+pub fn solid.Sketch.subtract(a: solid.Sketch, b: solid.Sketch) -> solid.Sketch { solid.Sketch { area: a.area.subtract(b.area) } }
+/// Only what is in both.
+pub fn solid.Sketch.intersect(a: solid.Sketch, b: solid.Sketch) -> solid.Sketch { solid.Sketch { area: a.area.intersect(b.area) } }
+
+/// Grown by `distance` on every side, with round corners, or shrunk when it's below 0.
+pub fn solid.Sketch.grow(s: solid.Sketch, distance: f64) -> solid.Sketch { solid.Sketch { area: s.area.offset(um(distance)) } }
+
+/// With every corner rounded, those that point inwards too. Parts narrower than twice the
+/// radius vanish.
+pub fn solid.Sketch.round(s: solid.Sketch, radius: f64) -> solid.Sketch
+    requires radius > 0.0 { s.grow(-radius).grow(radius * 2.0).grow(-radius) }
+
+/// Every point through `f`. `mirrored` keeps the inside inside when `f` turns the plane over.
+priv fn redrawn(s: solid.Sketch, mirrored: bool, f: |f64, f64| -> (f64, f64)) -> solid.Sketch {
+    let edges: Vec<flat.Edge> = []
+    for l in s.area.loops {
+        let points: Vec<flat.Pt> = []
+        for p in l {
+            let (x, y) = f(p.x.to_f64(), p.y.to_f64())
+            points.push(flat.pt(std.f64.round(x).to_i64(), std.f64.round(y).to_i64()))
+        }
+        for i in 0..points.len() {
+            let (p, q) = (points[i], points[(i + 1) % points.len()])
+            if p != q { edges.push(if mirrored { flat.Edge { a: q, b: p, second: false } } else { flat.Edge { a: p, b: q, second: false } }) }
+        }
+    }
+    solid.Sketch { area: flat.resolve(move edges, .Union) }
+}
+
+pub fn solid.Sketch.translate(s: solid.Sketch, x: f64, y: f64) -> solid.Sketch { redrawn(s, false) { px, py => (px + x * 1_000.0, py + y * 1_000.0) } }
+
+/// Turns about the origin, counterclockwise.
+pub fn solid.Sketch.rotate(s: solid.Sketch, degrees: f64) -> solid.Sketch {
+    let (sin, cos) = turn(degrees)
+    redrawn(s, false) { x, y => (x * cos - y * sin, x * sin + y * cos) }
+}
+
+pub fn solid.Sketch.scale(s: solid.Sketch, x: f64, y: f64) -> solid.Sketch
+    requires x > 0.0 && y > 0.0 { redrawn(s, false) { px, py => (px * x, py * y) } }
+
+/// Swaps left and right (x becomes -x).
+pub fn solid.Sketch.mirror_x(s: solid.Sketch) -> solid.Sketch { redrawn(s, true) { x, y => (-x, y) } }
+/// Swaps front and back (y becomes -y).
+pub fn solid.Sketch.mirror_y(s: solid.Sketch) -> solid.Sketch { redrawn(s, true) { x, y => (x, -y) } }
+
+/// Pulled up from z = 0 to `height`.
+pub fn solid.Sketch.extrude(s: solid.Sketch, height: f64) -> solid.Solid
+    requires height > 0.0 { s.twist(height, 0.0, 1.0) }
+
+/// The sketch at one height: how large, and turned how far.
+@derive(Copy)
+priv struct Level { size: f64, sin: f64, cos: f64, z: f64 }
+
+/// Where the point `along` of the way from `p` to `q` is at a level.
+priv fn Level.between(l: Level, p: flat.Pt, q: flat.Pt, along: f64) -> solid.Vec3 {
+    let (x, y) = ((p.x.to_f64() + (q.x - p.x).to_f64() * along) * l.size, (p.y.to_f64() + (q.y - p.y).to_f64() * along) * l.size)
+    solid.vec3(x * l.cos - y * l.sin, x * l.sin + y * l.cos, l.z)
+}
+
+/// Pulled up to `height` while it turns by `degrees` about the Z axis and grows or shrinks to
+/// `top` times its size: a taper with 0 degrees, a twisted vase or a helical gear with 1.0.
+pub fn solid.Sketch.twist(s: solid.Sketch, height: f64, degrees: f64, top: f64) -> solid.Solid
+    requires height > 0.0 && top > 0.0 {
+    // 3 degrees a step at the most.
+    let steps = std.f64.max(std.f64.ceil(std.f64.abs(degrees) / 3.0), 1.0).to_u64()
+    s.form(height, steps) { t => (1.0 + (top - 1.0) * t, degrees * t) }
+}
+
+/// Pulled up to `height` in `steps` steps, in a shape of its own: `shape` gets how far up it is,
+/// from 0.0 to 1.0, and returns how large the sketch is there and by how many degrees it's
+/// turned.
+pub fn solid.Sketch.form(s: solid.Sketch, height: f64, steps: u64, shape: |f64| -> (f64, f64)) -> solid.Solid
+    requires height > 0.0 && steps >= 1 {
+    let levels: Vec<Level> = []
+    for k in 0..=steps { levels.push(level(height, k.to_f64() / steps.to_f64(), shape)) }
+    let turns = turning(levels)
+    let faces: Vec<Face> = []
+    lid(s.area, levels[0], false, mut faces)
+    lid(s.area, levels[steps], true, mut faces)
+    sides(s.area, levels, turns, false, mut faces)
+    solid.Solid { faces }
+}
+
+/// Like `form`, but hollow and open at the top: a vase, a cup or a bowl, with a wall of `wall`
+/// where the size is 1.0, and a floor of `floor`.
+pub fn solid.Sketch.vessel(s: solid.Sketch, height: f64, steps: u64, wall: f64, floor: f64, shape: |f64| -> (f64, f64)) -> solid.Solid
+    requires height > 0.0 && steps >= 1 && wall > 0.0 && floor > 0.0 && floor < height {
+    let levels: Vec<Level> = []
+    for k in 0..=steps { levels.push(level(height, k.to_f64() / steps.to_f64(), shape)) }
+    let turns = turning(levels)
+    let inner = s.area.offset(-um(wall))
+    let above: Vec<Level> = [level(height, floor / height, shape)]
+    for l in levels { if l.z > floor + 0.001 { above.push(l) } }
+    let faces: Vec<Face> = []
+    lid(s.area, levels[0], false, mut faces)
+    lid(inner, above[0], true, mut faces)
+    lid(s.area.subtract(inner), levels[steps], true, mut faces)
+    sides(s.area, levels, turns, false, mut faces)
+    sides(inner, above, turns, true, mut faces)
+    solid.Solid { faces }
+}
+
+priv fn level(height: f64, part: f64, shape: |f64| -> (f64, f64)) -> Level {
+    let (size, degrees) = shape(part)
+    assert size > 0.0
+    let (sin, cos) = turn(degrees)
+    Level { size: size / 1_000.0, sin, cos, z: height * part }
+}
+
+priv fn turning(levels: [Level]) -> bool {
+    for l in levels { if l.sin != levels[0].sin || l.cos != levels[0].cos { return true } }
+    false
+}
+
+/// The area at a level, seen from above or from below.
+priv fn lid(area: flat.Region, at: Level, up: bool, mut faces: Vec<Face>) {
+    for t in area.triangles() {
+        let (a, b, c) = (at.between(t[0], t[0], 0.0), at.between(t[1], t[1], 0.0), at.between(t[2], t[2], 0.0))
+        add_face(mut faces, if up { [a, b, c] } else { [c, b, a] })
+    }
+}
+
+/// The sides from level to level, seen from outside or, with `inward`, from inside.
+priv fn sides(area: flat.Region, levels: [Level], turns: bool, inward: bool, mut faces: Vec<Face>) {
+    for l in area.loops {
+        for i in 0..l.len() {
+            let (p, q) = (l[i], l[(i + 1) % l.len()])
+            // Turning bends the sides, so they come in small triangles.
+            let pieces = if turns { std.f64.ceil(flat.apart(p, q) / 3_000.0) } else { 1.0 }
+            for m in 0..pieces.to_u64() {
+                let (from, to) = (m.to_f64() / pieces, (m + 1).to_f64() / pieces)
+                for k in 1..levels.len() {
+                    let (a, b) = (levels[k - 1].between(p, q, from), levels[k - 1].between(p, q, to))
+                    let (c, d) = (levels[k].between(p, q, to), levels[k].between(p, q, from))
+                    if !turns { add_face(mut faces, if inward { [d, c, b, a] } else { [a, b, c, d] }) } else {
+                        add_face(mut faces, if inward { [c, b, a] } else { [a, b, c] })
+                        add_face(mut faces, if inward { [d, c, a] } else { [a, c, d] })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Spun a full turn about the Z axis: x is the distance from the axis, and y becomes z. What is
+/// left of the axis doesn't count.
+pub fn solid.Sketch.revolve(s: solid.Sketch) -> solid.Solid {
+    let right = solid.Sketch { area: s.area.intersect(solid.rect(20_000.0, 20_000.0).translate(10_000.0, 0.0).area) }
+    if right.is_empty() { return solid.empty() }
+    let sides = solid.sides_for(right.bounds().1.0)
+    let faces: Vec<Face> = []
+    for l in right.area.loops { spin([(p.x.to_f64() / 1_000.0, p.y.to_f64() / 1_000.0) for p in l], sides, mut faces) }
+    solid.Solid { faces }
+}
+
+/// A spur gear with `teeth` teeth, one of them pointing along +x. Gears of the same module mesh,
+/// with their axes `(teeth_a + teeth_b) * module / 2` apart. The flanks are involutes with a
+/// pressure angle of 20 degrees. There's 0.1 mm of play in it; `grow(-0.1)` adds 0.2.
+pub fn solid.gear(teeth: u64, module: f64) -> solid.Sketch
+    requires teeth >= 6 && module > 0.0 { toothed(teeth, module, 1.25, 1.0, -0.05) }
+
+/// A ring with teeth inside and `rim` mm of material behind them, for a gear of `module` to run in, with
+/// their axes `(teeth - teeth_of_gear) * module / 2` apart. Its outer radius is
+/// `teeth * module / 2 + 1.25 * module + rim`. A gap between two teeth is at +x.
+pub fn solid.ring_gear(teeth: u64, module: f64, rim: f64) -> solid.Sketch
+    requires teeth >= 12 && module > 0.0 && rim > 0.0 {
+    // Its teeth are a little shorter than a rack's, to clear the roots of small gears.
+    solid.circle((teeth.to_f64() / 2.0 + 1.25) * module + rim).subtract(toothed(teeth, module, 0.8, 1.25, 0.05))
+}
+
+/// The outline of teeth that reach `below` and `above` modules from the pitch circle, `play` mm
+/// wider at each flank.
+priv fn toothed(teeth: u64, module: f64, below: f64, above: f64, play: f64) -> solid.Sketch {
+    let n = teeth.to_f64()
+    let pitch = n * module / 2.0
+    let base = pitch * std.f64.cos(20.0 * std.f64.PI / 180.0)
+    let (root, tip) = (pitch - below * module, pitch + above * module)
+    // Half a tooth at the pitch circle.
+    let half = std.f64.PI / (2.0 * n) + play / pitch + involute(pitch, base)
+    let out: Vec<(f64, f64)> = []
+    for i in 0..teeth {
+        let middle = 2.0 * std.f64.PI * i.to_f64() / n
+        let from = std.f64.max(root, base)
+        out.push(polar(root, middle - half))
+        for k in 0..=8u64 {
+            let r = from + (tip - from) * k.to_f64() / 8.0
+            out.push(polar(r, middle - half + involute(r, base)))
+        }
+        for k in 0..=8u64 {
+            let r = tip - (tip - from) * k.to_f64() / 8.0
+            out.push(polar(r, middle + half - involute(r, base)))
+        }
+        out.push(polar(root, middle + half))
+    }
+    solid.polygon(out)
+}
+
+/// A line `width` wide through the points, with round ends and corners.
+pub fn solid.stroke(points: [(f64, f64)], width: f64) -> solid.Sketch
+    requires points.len() >= 2 && width > 0.0 {
+    let out: Vec<Vec<flat.Pt>> = []
+    let steps = std.num.max(solid.sides_for(width / 2.0) / 2, 4)
+    for i in 1..points.len() { out.push(capsule(points[i - 1], points[i], width / 2.0, steps)) }
+    sketched(out)
+}
+
+/// `count` of it, evenly around the origin, the first where it is.
+pub fn solid.Sketch.around(s: solid.Sketch, count: u64) -> solid.Sketch
+    requires count >= 1 {
+    let out = s.clone()
+    for i in 1..count { out = out.union(s.rotate(360.0 * i.to_f64() / count.to_f64())) }
+    out
+}
+
+/// `count` of it in a row, each `x` and `y` farther than the one before.
+pub fn solid.Sketch.row(s: solid.Sketch, count: u64, x: f64, y: f64) -> solid.Sketch
+    requires count >= 1 {
+    let out = s.clone()
+    for i in 1..count { out = out.union(s.translate(x * i.to_f64(), y * i.to_f64())) }
+    out
+}
+
+priv fn polar(r: f64, angle: f64) -> (f64, f64) { (r * std.f64.cos(angle), r * std.f64.sin(angle)) }
+
+/// The angle, in radians, that the involute of a circle of radius `base` has turned by where it
+/// is `r` from the middle.
+priv fn involute(r: f64, base: f64) -> f64 {
+    let t = std.f64.sqrt(std.f64.max(r * r / (base * base) - 1.0, 0.0))
+    t - std.f64.atan(t)
+}

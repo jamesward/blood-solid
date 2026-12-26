@@ -1,0 +1,177 @@
+/// Letters, drawn as strokes with round ends, which print and engrave well at small sizes.
+namespace solid
+
+/// Each letter's width, then its strokes. Points are `x,y`; capitals are 6 high and 0 is the
+/// line that letters stand on. A stroke with `~` is a curve that its points pull at, and one
+/// that ends where it starts is a ring.
+priv const GLYPHS: [(str, str); 96] = [
+    ("A", "4;0,0 2,6 4,0/.7,2 3.3,2"), ("B", "4;0,0 0,6/~0,6 1.5,6 3.7,6 3.7,3.2 1.5,3.2 0,3.2/~0,3.2 1.8,3.2 4.2,3.2 4.2,0 1.8,0 0,0"),
+    ("C", "4;~4,4.7 3.6,6 0,6 0,3 0,0 3.6,0 4,1.3"), ("D", "4.2;0,0 0,6/~0,6 1.4,6 4.2,6 4.2,3 4.2,0 1.4,0 0,0"),
+    ("E", "3.6;3.6,6 0,6 0,0 3.6,0/0,3.1 3,3.1"), ("F", "3.4;3.4,6 0,6 0,0/0,3.1 2.8,3.1"),
+    ("G", "4.2;~4,4.7 3.6,6 0,6 0,3 0,0 4.2,0 4.2,1.6 4.2,2.7/4.2,2.7 2.5,2.7"), ("H", "4;0,0 0,6/4,0 4,6/0,3.1 4,3.1"),
+    ("I", "0;0,0 0,6"), ("J", "3;3,6 3,2/~3,2 3,0 0,0 0,1.7"), ("K", "4;0,0 0,6/3.8,6 0,2.2/1.3,3.5 4,0"), ("L", "3.4;0,6 0,0 3.4,0"),
+    ("M", "4.8;0,0 0,6 2.4,2 4.8,6 4.8,0"), ("N", "4;0,0 0,6 4,0 4,6"), ("O", "4.6;~0,3 0,6 2.3,6 4.6,6 4.6,3 4.6,0 2.3,0 0,0 0,3"),
+    ("P", "3.8;0,0 0,6/~0,6 1.6,6 3.9,6 3.9,2.8 1.6,2.8 0,2.8"), ("Q", "4.6;~0,3 0,6 2.3,6 4.6,6 4.6,3 4.6,0 2.3,0 0,0 0,3/2.8,1.7 4.7,-.4"),
+    ("R", "4;0,0 0,6/~0,6 1.6,6 3.9,6 3.9,2.8 1.6,2.8 0,2.8/2,2.8 4,0"), ("S", "4;~3.8,4.8 3.5,6 .1,6 .1,3.5 2,3.1 4,2.7 4,0 .4,0 0,1.3"),
+    ("T", "4;0,6 4,6/2,6 2,0"), ("U", "4;0,6 0,2.2/~0,2.2 0,0 4,0 4,2.2/4,2.2 4,6"), ("V", "4;0,6 2,0 4,6"), ("W", "5.8;0,6 1.4,0 2.9,5 4.4,0 5.8,6"),
+    ("X", "4;0,0 4,6/0,6 4,0"), ("Y", "4;0,6 2,3 4,6/2,3 2,0"), ("Z", "4;0,6 4,6 0,0 4,0"),
+    ("a", "3;~3,2 3,4 1.5,4 0,4 0,2 0,0 1.5,0 3,0 3,2/3,4 3,0"), ("b", "3;0,6 0,0/~0,2 0,4 1.5,4 3,4 3,2 3,0 1.5,0 0,0 0,2"),
+    ("c", "2.8;~2.8,3.1 2.5,4 0,4 0,2 0,0 2.5,0 2.8,.9"), ("d", "3;3,6 3,0/~3,2 3,4 1.5,4 0,4 0,2 0,0 1.5,0 3,0 3,2"),
+    ("e", "3;0,2.1 3,2.1/~3,2.1 3,4 1.5,4 0,4 0,2 0,0 2.6,0 2.9,.8"), ("f", "2.2;~2.2,5.9 .8,6.3 .8,4.6 .8,3.8/.8,3.8 .8,0/0,4 2,4"),
+    ("g", "3;~3,2 3,4 1.5,4 0,4 0,2 0,0 1.5,0 3,0 3,2/3,4 3,-.5/~3,-.5 3,-2 .4,-2 .1,-1.3"), ("h", "3;0,6 0,0/~0,2.2 0,4 3,4 3,2.2/3,2.2 3,0"),
+    ("i", "0;0,4 0,0/0,5.8 0,5.9"), ("j", "1;1,4 1,-1/~1,-1 1,-2 0,-2/1,5.8 1,5.9"), ("k", "2.9;0,6 0,0/2.7,4 0,1.4/.9,2.3 2.9,0"), ("l", "0;0,6 0,0"),
+    ("m", "4.8;0,4 0,0/~0,2.4 0,4 2.4,4 2.4,2.4/2.4,2.4 2.4,0/~2.4,2.4 2.4,4 4.8,4 4.8,2.4/4.8,2.4 4.8,0"), ("n", "3;0,4 0,0/~0,2.2 0,4 3,4 3,2.2/3,2.2 3,0"),
+    ("o", "3.2;~0,2 0,4 1.6,4 3.2,4 3.2,2 3.2,0 1.6,0 0,0 0,2"), ("p", "3;0,4 0,-2/~0,2 0,4 1.5,4 3,4 3,2 3,0 1.5,0 0,0 0,2"),
+    ("q", "3;3,4 3,-2/~3,2 3,4 1.5,4 0,4 0,2 0,0 1.5,0 3,0 3,2"), ("r", "2;0,4 0,0/~0,2 0,4 1.4,4 2,3.8"),
+    ("s", "2.7;~2.5,3.2 2.3,4 .1,4 .1,2.3 1.3,2.05 2.7,1.8 2.7,0 .3,0 0,.9"), ("t", "2.2;.8,5.4 .8,1.4/~.8,1.4 .8,0 1.6,0 2.2,.2/0,4 2,4"),
+    ("u", "3;0,4 0,1.8/~0,1.8 0,0 3,0 3,1.8/3,4 3,0"), ("v", "3;0,4 1.5,0 3,4"), ("w", "4.4;0,4 1.1,0 2.2,3.4 3.3,0 4.4,4"),
+    ("x", "3;0,0 3,4/0,4 3,0"), ("y", "3;0,4 1.55,0/3,4 .8,-2"), ("z", "2.8;0,4 2.8,4 0,0 2.8,0"),
+    ("0", "3.8;~0,3 0,6 1.9,6 3.8,6 3.8,3 3.8,0 1.9,0 0,0 0,3"), ("1", "1.6;0,4.8 1.6,6 1.6,0"), ("2", "3.7;~0,4.6 .2,6 3.7,6 3.7,3.6 2.6,2.6/2.6,2.6 0,0 3.7,0"),
+    ("3", "3.8;~.1,4.9 .4,6 3.6,6 3.6,3.2 1.4,3.2/~1.4,3.2 3.9,3.2 3.9,0 .3,0 0,1.2"), ("4", "4;2.9,0 2.9,6 0,1.7 4,1.7"),
+    ("5", "3.8;3.4,6 .4,6 .2,3.2/~.2,3.2 1,3.9 3.8,3.9 3.8,0 .3,0 0,1.1"), ("6", "3.8;~3.4,5 3,6 0,6 0,3.2 0,1.9/~0,1.9 0,3.7 1.9,3.7 3.8,3.7 3.8,1.9 3.8,0 1.9,0 0,0 0,1.9"),
+    ("7", "3.8;0,6 3.8,6 1.4,0"), ("8", "3.8;~1.9,3.2 .2,3.2 .2,6 3.6,6 3.6,3.2 1.9,3.2/~1.9,3.2 0,3.2 0,0 3.8,0 3.8,3.2 1.9,3.2"),
+    ("9", "3.8;~.4,1 .8,0 3.8,0 3.8,2.8 3.8,4.1/~3.8,4.1 3.8,2.3 1.9,2.3 0,2.3 0,4.1 0,6 1.9,6 3.8,6 3.8,4.1"),
+    (".", "0;0,0 0,.1"), (",", ".4;.4,.1 0,-1"), (":", "0;0,0 0,.1/0,3.4 0,3.5"), (";", ".4;.4,.1 0,-1/.4,3.4 .4,3.5"), ("!", "0;0,6 0,1.9/0,0 0,.1"),
+    ("?", "3.2;~0,4.7 .2,6 3.2,6 3.2,3.7 1.6,3.4 1.6,1.9/1.6,0 1.6,.1"), ("-", "2;0,2.6 2,2.6"), ("+", "3;0,2.7 3,2.7/1.5,4.2 1.5,1.2"), ("=", "3;0,3.5 3,3.5/0,1.8 3,1.8"),
+    ("_", "4;0,-.6 4,-.6"), ("/", "2.6;0,-.6 2.6,6.6"), ("(", "1.2;~1.2,7 0,5 0,1 1.2,-1"), (")", "1.2;~0,7 1.2,5 1.2,1 0,-1"), ("[", "1.2;1.2,6.8 0,6.8 0,-.8 1.2,-.8"), ("]", "1.2;0,6.8 1.2,6.8 1.2,-.8 0,-.8"),
+    ("<", "2.6;2.6,4.6 0,2.7 2.6,.8"), (">", "2.6;0,4.6 2.6,2.7 0,.8"), ("*", "2.6;1.3,6 1.3,3/0,5.25 2.6,3.75/0,3.75 2.6,5.25"), ("#", "4.4;1.1,0 1.7,6/2.7,0 3.3,6/.2,2 4,2/.4,4 4.2,4"),
+    ("'", "0;0,6 0,4.6"), ("\"", "1.4;0,6 0,4.6/1.4,6 1.4,4.6"), ("%", "4.4;~0,4.9 0,6 1.6,6 1.6,3.8 0,3.8 0,4.9/3.9,6 .5,0/~2.8,1.1 2.8,2.2 4.4,2.2 4.4,0 2.8,0 2.8,1.1"),
+    ("&", "4.2;~4.2,0 .7,4.2 .7,6 2.9,6 2.9,4 0,3 0,0 2.8,0 4.2,2.6"), ("@", "5;~3.6,3 3.6,4.2 1.4,4.2 1.4,1.8 3.6,1.8 3.6,3/~3.6,3 3.6,1.6 5,1.6 5,6 0,6 0,0 4.2,0"),
+    ("$", "4;~3.8,4.8 3.5,6 .1,6 .1,3.5 2,3.1 4,2.7 4,0 .4,0 0,1.3/2,7 2,-1"), ("|", "0;0,7 0,-1"), ("ı", "0;0,4 0,0"), ("ß", "3.2;0,0 0,4.4/~0,4.4 0,6 2.9,6 2.9,3.4 1.4,3.3/~1.4,3.3 3.4,3.2 3.4,0 1.2,0"),
+    ("Ç", "4;~4,4.7 3.6,6 0,6 0,3 0,0 3.6,0 4,1.3/2.2,0 1.7,-1.4"), ("ç", "2.8;~2.8,3.1 2.5,4 0,4 0,2 0,0 2.5,0 2.8,.9/1.6,0 1.1,-1.4"),
+    ("Ø", "4.6;~0,3 0,6 2.3,6 4.6,6 4.6,3 4.6,0 2.3,0 0,0 0,3/.3,-.4 4.3,6.4"), ("ø", "3.2;~0,2 0,4 1.6,4 3.2,4 3.2,2 3.2,0 1.6,0 0,0 0,2/.1,-.4 3.1,4.4"), ("°", "1.6;~0,5.2 0,6 1.6,6 1.6,4.4 0,4.4 0,5.2"), ("×", "2.6;0,1.4 2.6,4/0,4 2.6,1.4"),
+]
+
+/// Marks to put on letters, 1 unit above the letter's top and about its middle.
+priv const MARKS: [(str, str); 7] = [
+    ("dots", "-.8,.2 -.8,.3/.8,.2 .8,.3"), ("acute", "-.3,-.1 .5,.9"), ("grave", ".3,-.1 -.5,.9"), ("hat", "-.8,0 0,.8 .8,0"),
+    ("tilde", "~-1,.1 -.5,.8 .5,-.2 1,.5"), ("ring", "~-.7,.6 -.7,1.3 .7,1.3 .7,-.1 -.7,-.1 -.7,.6"), ("caron", "-.8,.8 0,0 .8,.8"),
+]
+
+/// The letters with a mark, each followed by the letter below it.
+priv const MARKED: [(str, str); 7] = [
+    ("dots", "ÄAÖOÜUËEÏIäaöoüuëeïı"), ("acute", "ÁAÉEÍIÓOÚUÝYĆCŃNŚSŹZáaéeíıóoúuýyćcńnśsźz"), ("grave", "ÀAÈEÌIÒOÙUàaèeìıòoùu"),
+    ("hat", "ÂAÊEÎIÔOÛUâaêeîıôoûu"), ("tilde", "ÃAÑNÕOãañnõo"), ("ring", "ÅAŮUåaůu"), ("caron", "ČCĚEŘRŠSŽZčcěeřršsžz"),
+]
+
+/// What stands for a letter that isn't there.
+priv const BOX: str = "3;0,0 0,6 3,6 3,0 0,0"
+
+/// A letter's width and strokes.
+priv fn drawn(letter: str) -> (f64, Vec<Vec<(f64, f64)>>) {
+    for (known, how) in GLYPHS { if known == letter { return strokes(how) } }
+    for m in 0..MARKED.len() {
+        let below = false
+        for c in MARKED[m].1.chars() {
+            let name = ""
+            std.text.push_char(mut name, c)
+            if below {
+                let (width, lines) = drawn(name)
+                let top = 0.0
+                for l in lines { for p in l { top = std.f64.max(top, p.1) } }
+                let (_, mark) = strokes("0;${MARKS[m].1}")
+                for l in mark { lines.push([(p.0 + width / 2.0, p.1 + top + 1.3) for p in l]) }
+                return (width, lines)
+            }
+            below = name == letter
+        }
+    }
+    strokes(BOX)
+}
+
+/// A curve pulled at by `points`: corners cut off three times.
+priv fn eased(points: [(f64, f64)]) -> Vec<(f64, f64)> {
+    let ring = points[0] == points[points.len() - 1]
+    let now = points.to_vec()
+    for _ in 0..3 {
+        let next: Vec<(f64, f64)> = []
+        if !ring { next.push(now[0]) }
+        for i in 1..now.len() {
+            let ((ax, ay), (bx, by)) = (now[i - 1], now[i])
+            next.push((ax * 0.75 + bx * 0.25, ay * 0.75 + by * 0.25))
+            next.push((ax * 0.25 + bx * 0.75, ay * 0.25 + by * 0.75))
+        }
+        next.push(if ring { next[0] } else { now[now.len() - 1] })
+        now = next
+    }
+    now
+}
+
+/// A glyph's width and strokes.
+priv fn strokes(glyph: str) -> (f64, Vec<Vec<(f64, f64)>>) {
+    let halves = glyph.split(";")
+    let out: Vec<Vec<(f64, f64)>> = []
+    for part in halves[1].split("/") {
+        let curve = part.starts_with("~")
+        let points: Vec<(f64, f64)> = []
+        for pair in (if curve { part[1..].clone() } else { part.clone() }).split(" ") {
+            let xy = pair.split(",")
+            points.push((decimal(xy[0]), decimal(xy[1])))
+        }
+        out.push(if curve { eased(points) } else { points })
+    }
+    (decimal(halves[0]), out)
+}
+
+/// The number in a text like `-.5` or `3.2`.
+priv fn decimal(text: str) -> f64 {
+    let (value, unit) = (0.0f64, 1.0f64)
+    let (minus, after) = (false, false)
+    for c in text.chars() {
+        if c == 45 { minus = true } else if c == 46 { after = true } else {
+            value = value * 10.0 + (c - 48).to_f64()
+            if after { unit *= 10.0 }
+        }
+    }
+    if minus { -value / unit } else { value / unit }
+}
+
+/// The outline of a line with round ends, `radius` to each side, each end in `steps` pieces.
+priv fn capsule(a: (f64, f64), b: (f64, f64), radius: f64, steps: u64) -> Vec<flat.Pt> {
+    let along = std.f64.atan2(b.1 - a.1, b.0 - a.0)
+    let out: Vec<flat.Pt> = []
+    for (centre, from) in [(b, -0.5f64), (a, 0.5)] {
+        for k in 0..=steps {
+            let angle = along + std.f64.PI * (from + k.to_f64() / steps.to_f64())
+            out.push(flat.pt(um(centre.0 + radius * std.f64.cos(angle)), um(centre.1 + radius * std.f64.sin(angle))))
+        }
+    }
+    out
+}
+
+/// Writing whose capitals are `size` high, centred on the origin. `\n` starts a new line. It has
+/// Latin letters with the common accents, digits and most signs. Strokes are 0.15 of the size wide, so 4 mm is
+/// about the smallest that prints; `grow(0.2)` makes them bolder.
+pub fn solid.text(words: str, size: f64) -> solid.Sketch
+    requires size > 0.0 {
+    let radius = size * 0.075
+    let scale = (size - 2.0 * radius) / 6.0
+    let rows = words.split("\n")
+    let outlines: Vec<Vec<flat.Pt>> = []
+    for row in 0..rows.len() {
+        let placed: Vec<(f64, Vec<Vec<(f64, f64)>>)> = []
+        let x: f64 = 0.0
+        for letter in rows[row].chars() {
+            if letter == 32 {
+                x += 3.0
+                continue
+            }
+            let name = ""
+            std.text.push_char(mut name, letter)
+            let (width, lines) = drawn(name)
+            placed.push((x, lines))
+            x += width + 1.9
+        }
+        let middle = (x - 1.9) / 2.0
+        let up = 3.0 - ((rows.len() - 1).to_f64() / 2.0 - row.to_f64()) * 9.5
+        for (left, glyph) in placed {
+            for stroke in glyph {
+                for i in 1..stroke.len() {
+                    let (a, b) = (stroke[i - 1], stroke[i])
+                    outlines.push(capsule(((a.0 + left - middle) * scale, (a.1 - up) * scale), ((b.0 + left - middle) * scale, (b.1 - up) * scale), radius, 8))
+                }
+            }
+        }
+    }
+    solid.Sketch { area: sketched(outlines).area.simplified(10) }
+}

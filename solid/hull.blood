@@ -1,0 +1,95 @@
+/// The tightest convex shape around others, and the shapes that are easiest made with it.
+namespace solid
+
+/// The convex shape that a skin pulled tight around all of `parts` would have: rounded boxes
+/// from spheres, struts between discs, smooth handles.
+pub fn solid.hull(parts: [solid.Solid]) -> solid.Solid {
+    let corners = Corners {}
+    for s in parts { for f in s.faces { for p in f.points { let _ = corner_at(mut corners, p) } } }
+    hull_of(corners.points)
+}
+
+/// A triangle of the hull so far, by its corners' numbers.
+@derive(Copy)
+priv struct Side { a: u64, b: u64, c: u64, plane: Plane }
+
+priv fn side(points: [solid.Vec3], a: u64, b: u64, c: u64) -> Option<Side> {
+    let plane = plane_of([points[a], points[b], points[c]]) ?? return .None
+    .Some(Side { a, b, c, plane })
+}
+
+priv fn hull_of(points: [solid.Vec3]) -> solid.Solid {
+    let .Some(sides) = first_sides(points) else { return solid.empty() }
+    for i in 0..points.len() {
+        let p = points[i]
+        // The sides that the point sees go, and their rim gets new ones that lead to the point.
+        let seen: Set<(u64, u64)> = Set.new()
+        let any = false
+        for s in sides {
+            if above(s.plane, p) > solid.EPSILON {
+                any = true
+                for e in [(s.a, s.b), (s.b, s.c), (s.c, s.a)] { let _ = seen.insert(e) }
+            }
+        }
+        if !any { continue }
+        let next = [s for s in sides if above(s.plane, p) <= solid.EPSILON]
+        for s in sides {
+            if above(s.plane, p) <= solid.EPSILON { continue }
+            for (a, b) in [(s.a, s.b), (s.b, s.c), (s.c, s.a)] {
+                if !seen.contains((b, a)) && side(points, a, b, i) is .Some(new) { next.push(new) }
+            }
+        }
+        sides = next
+    }
+    let faces: Vec<Face> = []
+    for s in sides { add_face(mut faces, [points[s.a], points[s.b], points[s.c]]) }
+    solid.Solid { faces }
+}
+
+/// Four sides around some of the volume, or `None` when all points are in one plane.
+priv fn first_sides(points: [solid.Vec3]) -> Option<Vec<Side>> {
+    if points.len() < 4 { return .None }
+    let a: u64 = 0
+    let b = a
+    for i in 0..points.len() { if points[i].minus(points[a]).length() > points[b].minus(points[a]).length() { b = i } }
+    let along = points[b].minus(points[a])
+    let c = a
+    for i in 0..points.len() { if points[i].minus(points[a]).cross(along).length() > points[c].minus(points[a]).cross(along).length() { c = i } }
+    let base = side(points, a, b, c) ?? return .None
+    let d = a
+    for i in 0..points.len() { if std.f64.abs(above(base.plane, points[i])) > std.f64.abs(above(base.plane, points[d])) { d = i } }
+    let height = above(base.plane, points[d])
+    if std.f64.abs(height) <= solid.EPSILON { return .None }
+    // The base looks away from the fourth corner.
+    let (q, r) = if height < 0.0 { (b, c) } else { (c, b) }
+    let out: Vec<Side> = []
+    for (i, j, k) in [(a, q, r), (a, d, q), (q, d, r), (r, d, a)] { out.push(side(points, i, j, k) ?? return .None) }
+    .Some(out)
+}
+
+/// A box with every edge cut at 45 degrees by `cut`, which prints without supports.
+pub fn solid.chamfered_block(width: f64, depth: f64, height: f64, cut: f64) -> solid.Solid
+    requires cut > 0.0 && cut * 2.0 < width && cut * 2.0 < depth && cut * 2.0 < height {
+    let c = cut * 2.0
+    solid.hull([
+        solid.block(width - c, depth - c, height),
+        solid.block(width, depth - c, height - c).translate(0.0, 0.0, cut),
+        solid.block(width - c, depth, height - c).translate(0.0, 0.0, cut),
+    ])
+}
+
+/// A box with every edge and corner rounded.
+pub fn solid.pebble(width: f64, depth: f64, height: f64, radius: f64) -> solid.Solid
+    requires radius > 0.0 && radius * 2.0 <= width && radius * 2.0 <= depth && radius * 2.0 <= height {
+    let ball = solid.sphere(radius)
+    let (x, y) = (width / 2.0 - radius, depth / 2.0 - radius)
+    let parts: Vec<solid.Solid> = []
+    for z in [radius, height - radius] { for (sx, sy) in [(x, y), (-x, y), (-x, -y), (x, -y)] { parts.push(ball.translate(sx, sy, z)) } }
+    solid.hull(parts)
+}
+
+/// A cylinder whose two rims are cut at 45 degrees by `cut`.
+pub fn solid.chamfered_cylinder(radius: f64, height: f64, cut: f64) -> solid.Solid
+    requires cut > 0.0 && cut < radius && cut * 2.0 < height {
+    solid.revolve([(0.0, 0.0), (radius - cut, 0.0), (radius, cut), (radius, height - cut), (radius - cut, height), (0.0, height)])
+}

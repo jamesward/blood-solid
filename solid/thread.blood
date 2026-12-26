@@ -1,0 +1,86 @@
+/// Screw threads and knurls.
+namespace solid
+
+/// The radius of a thread at `turns` pitches along its profile: a crest of an eighth of the
+/// pitch, flanks 60 degrees apart, and a root of a quarter.
+priv fn thread_radius(outer: f64, pitch: f64, turns: f64) -> f64 {
+    let t = std.f64.rem_euclid(turns, 1.0)
+    let deep = 0.5413 * pitch
+    // Down from the crest's end at 1/8 to 7/16, along the root to 11/16, and up again.
+    let part = if t < 0.125 { 0.0 } else if t < 0.4375 { (t - 0.125) / 0.3125 } else if t < 0.6875 { 1.0 } else { (1.0 - t) / 0.3125 }
+    outer - deep * part
+}
+
+/// A rod with a right-handed thread all along: `diameter` is over the crests, so 8.0 with a
+/// `pitch` of 1.25 is M8. Both ends taper, so that it starts easily. For a nut, subtract one that
+/// is 0.4 wider and sticks out of both sides. Under 6 mm, print a plain hole and cut the thread
+/// with the screw.
+pub fn solid.thread(diameter: f64, pitch: f64, length: f64) -> solid.Solid
+    requires pitch > 0.0 && diameter > pitch * 2.0 && length > pitch {
+    let outer = diameter / 2.0
+    let root = outer - 0.5413 * pitch
+    let sides = std.num.clamp(solid.sides_for(outer), 24, 48)
+    let rows = std.f64.ceil(length / pitch * 8.0).to_u64()
+    let at: Vec<Vec<solid.Vec3>> = []
+    for j in 0..=rows {
+        let z = length * j.to_f64() / rows.to_f64()
+        let end = root + std.f64.min(z, length - z)
+        let ring: Vec<solid.Vec3> = []
+        for i in 0..sides {
+            let part = i.to_f64() / sides.to_f64()
+            let (sin, cos) = turn(360.0 * part)
+            let r = std.f64.min(thread_radius(outer, pitch, z / pitch - part), end)
+            ring.push(solid.vec3(r * cos, r * sin, z))
+        }
+        at.push(ring)
+    }
+    let faces: Vec<Face> = []
+    for i in 0..sides {
+        let k = (i + 1) % sides
+        for j in 0..rows {
+            add_face(mut faces, [at[j][i], at[j][k], at[j + 1][k]])
+            add_face(mut faces, [at[j][i], at[j + 1][k], at[j + 1][i]])
+        }
+        add_face(mut faces, [solid.vec3(0.0, 0.0, 0.0), at[0][k], at[0][i]])
+        add_face(mut faces, [solid.vec3(0.0, 0.0, length), at[rows][i], at[rows][k]])
+    }
+    solid.Solid { faces }
+}
+
+/// A rod with a diamond knurl to grip: rows of little pyramids. `radius` is over their tips,
+/// `count` of them go around, and the grooves between them are `depth` deep.
+pub fn solid.knurl(radius: f64, height: f64, count: u64, depth: f64) -> solid.Solid
+    requires count >= 6 && depth > 0.0 && depth < radius && height > 0.0 {
+    let sides = count * 2
+    // As high as wide, about, and a whole number of them.
+    let half = std.f64.PI * radius / count.to_f64()
+    let rows = std.f64.max(std.f64.round(height / half), 1.0).to_u64()
+    let at: Vec<Vec<solid.Vec3>> = []
+    for j in 0..=rows {
+        let ring: Vec<solid.Vec3> = []
+        for i in 0..sides {
+            let (sin, cos) = turn(360.0 * i.to_f64() / sides.to_f64())
+            // Tips and dips take turns, both ways. The ends are low, so that nothing sticks out.
+            let r = if (i + j) % 2 == 1 && j > 0 && j < rows { radius } else { radius - depth }
+            ring.push(solid.vec3(r * cos, r * sin, height * j.to_f64() / rows.to_f64()))
+        }
+        at.push(ring)
+    }
+    let faces: Vec<Face> = []
+    for i in 0..sides {
+        let k = (i + 1) % sides
+        for j in 0..rows {
+            // Along the groove, from dip to dip.
+            if (i + j) % 2 == 0 {
+                add_face(mut faces, [at[j][i], at[j][k], at[j + 1][k]])
+                add_face(mut faces, [at[j][i], at[j + 1][k], at[j + 1][i]])
+            } else {
+                add_face(mut faces, [at[j][i], at[j][k], at[j + 1][i]])
+                add_face(mut faces, [at[j][k], at[j + 1][k], at[j + 1][i]])
+            }
+        }
+        add_face(mut faces, [solid.vec3(0.0, 0.0, 0.0), at[0][k], at[0][i]])
+        add_face(mut faces, [solid.vec3(0.0, 0.0, height), at[rows][i], at[rows][k]])
+    }
+    solid.Solid { faces }
+}

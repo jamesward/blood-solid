@@ -1,0 +1,189 @@
+/// From faces to triangles a slicer accepts: every edge shared by exactly two of them.
+namespace solid
+
+/// Corners closer than this (in mm) become one.
+priv const WELD: f64 = 0.0001
+
+@derive(Copy, std.Eq, std.Hash)
+priv struct Cell { x: i64, y: i64, z: i64 }
+
+priv fn cell_of(p: solid.Vec3) -> Cell {
+    Cell { x: std.f64.floor(p.x / WELD).to_i64(), y: std.f64.floor(p.y / WELD).to_i64(), z: std.f64.floor(p.z / WELD).to_i64() }
+}
+
+/// Distinct corners, found by the cell of space they're in. A cell has room for several: `cells`
+/// has the last one, and `earlier` the one before it, by the corner's number.
+priv struct Corners {
+    points: Vec<solid.Vec3> = []
+    earlier: Vec<Option<u64>> = []
+    cells: Map<Cell, u64> = Map.new()
+}
+
+/// The index of the corner at `p`, which may be a neighbour already there.
+priv fn corner_at(mut c: Corners, p: solid.Vec3) -> u64 {
+    let home = cell_of(p)
+    for dx in -1..=1i64 {
+        for dy in -1..=1i64 {
+            for dz in -1..=1i64 {
+                let next = c.cells.lookup(Cell { x: home.x + dx, y: home.y + dy, z: home.z + dz })
+                while next is .Some(i) {
+                    if c.points[i].minus(p).length() < WELD { return i }
+                    next = c.earlier[i]
+                }
+            }
+        }
+    }
+    c.points.push(p)
+    c.earlier.push(c.cells.lookup(home))
+    c.cells.insert(home, c.points.len() - 1)
+    c.points.len() - 1
+}
+
+@derive(Copy, std.Eq, std.Hash)
+priv struct Edge { from: u64, to: u64 }
+
+/// The corners of each face, without the faces that welding flattened.
+priv fn loops_of(faces: [Face], mut corners: Corners) -> Vec<Vec<u64>> {
+    let loops: Vec<Vec<u64>> = []
+    for f in faces {
+        let ids: Vec<u64> = []
+        for p in f.points {
+            let id = corner_at(mut corners, p)
+            if ids.is_empty() || ids[ids.len() - 1] != id { ids.push(id) }
+        }
+        if ids.len() > 1 && ids[0] == ids[ids.len() - 1] { let _ = ids.pop() ?? 0 }
+        if ids.len() >= 3 { loops.push(ids) }
+    }
+    loops
+}
+
+/// Edges without a partner running the other way: a cut left a corner partway along them.
+priv fn unmatched(loops: [Vec<u64>]) -> Set<Edge> {
+    let count: Map<Edge, i64> = Map.new()
+    for ids in loops {
+        for i in 0..ids.len() {
+            let (a, b) = (ids[i], ids[(i + 1) % ids.len()])
+            count.insert(Edge { from: a, to: b }, (count.lookup(Edge { from: a, to: b }) ?? 0) + 1)
+        }
+    }
+    let out: Set<Edge> = Set.new()
+    for e in count.keys_view() {
+        if (count.lookup(e) ?? 0) != (count.lookup(Edge { from: e.to, to: e.from }) ?? 0) { let _ = out.insert(e) }
+    }
+    out
+}
+
+/// `ids` with the corners of `candidates` that lie on its unmatched edges put in their place.
+priv fn with_corners(ids: [u64], open: Set<Edge>, candidates: [u64], points: [solid.Vec3]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..ids.len() {
+        let (a, b) = (ids[i], ids[(i + 1) % ids.len()])
+        out.push(a)
+        if !open.contains(Edge { from: a, to: b }) { continue }
+        let (start, along) = (points[a], points[b].minus(points[a]))
+        let size = along.length()
+        let dir = along.times(1.0 / size)
+        let found: Vec<(f64, u64)> = []
+        for c in candidates {
+            if c == a || c == b { continue }
+            let to = points[c].minus(start)
+            let at = to.dot(dir)
+            if at > 0.0 && at < size && to.minus(dir.times(at)).length() < WELD { found.push((at, c)) }
+        }
+        found.sort_by { x, y => if x.0 < y.0 { Ordering.Less } else if x.0 > y.0 { Ordering.Greater } else { Ordering.Equal } }
+        for (_, c) in found { out.push(c) }
+    }
+    out
+}
+
+/// The ring without its folds, where it goes to a corner and straight back: what's left of a
+/// face so thin that its sides became one.
+priv fn unfolded(move ids: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for id in ids {
+        if out.len() >= 2 && out[out.len() - 2] == id { let _ = out.pop() ?? 0 } else { out.push(id) }
+    }
+    // The same where the ring closes.
+    let (from, to): (u64, u64) = (0, out.len())
+    while to - from >= 3 {
+        if out[to - 2] == out[from] { to -= 2 } else if out[to - 1] == out[from + 1] {
+            from += 1
+            to -= 1
+        } else { break }
+    }
+    out[from..to].to_vec()
+}
+
+/// Closes the cracks that are left when a face thinner than the weld is lost: each ring of edges
+/// without a partner gets a fan of triangles that run the other way.
+priv fn close_cracks(mut triangles: Vec<[u64; 3]>) {
+    // How many more triangles run along each edge one way than the other.
+    let spare: Map<Edge, i64> = Map.new()
+    for t in triangles {
+        for i in 0..3u64 {
+            let (e, back) = (Edge { from: t[i], to: t[(i + 1) % 3] }, Edge { from: t[(i + 1) % 3], to: t[i] })
+            let there = spare.lookup(back) ?? 0
+            if there > 0 { spare.insert(back, there - 1) } else { spare.insert(e, (spare.lookup(e) ?? 0) + 1) }
+        }
+    }
+    // Where to go from each corner along the edges that are missing.
+    let ways: Map<u64, Vec<u64>> = Map.new()
+    let starts: Vec<u64> = []
+    for e in spare.keys_view() {
+        for _ in 0..(spare.lookup(e) ?? 0) {
+            let there = ways.remove(e.to) ?? []
+            there.push(e.from)
+            ways.insert(e.to, there)
+            starts.push(e.to)
+        }
+    }
+    for start in starts {
+        let path: Vec<u64> = [start]
+        while path.len() > 0 {
+            let here = path[path.len() - 1]
+            let there = ways.remove(here) ?? break
+            let next = there.pop() ?? break
+            if !there.is_empty() { ways.insert(here, there) }
+            let met = for i in 0..path.len() {
+                if path[i] == next { break Option<u64>.Some(i) }
+            } else { Option<u64>.None }
+            if met is .Some(from) {
+                // A ring is complete; the way goes on from where it closed.
+                for i in from + 2..path.len() { triangles.push([path[from], path[i - 1], path[i]]) }
+                while path.len() > from + 1 { let _ = path.pop() ?? 0 }
+            } else { path.push(next) }
+        }
+    }
+}
+
+/// The solid's triangles, three corners each, counterclockwise seen from outside.
+pub fn solid.Solid.triangles(s: solid.Solid) -> Vec<[solid.Vec3; 3]> {
+    let corners = Corners {}
+    let loops = loops_of(s.faces, mut corners)
+    let open = unmatched(loops)
+    let ends: Set<u64> = Set.new()
+    for e in open.items_view() {
+        let _ = ends.insert(e.from)
+        let _ = ends.insert(e.to)
+    }
+    let out: Vec<[u64; 3]> = []
+    for ids in loops {
+        let full = unfolded(with_corners(ids, open, ends.items_view(), corners.points))
+        let n = full.len()
+        if n < 3 { continue }
+        if n == ids.len() {
+            for i in 1..n - 1 { out.push([full[0], full[i], full[i + 1]]) }
+        } else {
+            // Corners in a straight line: a fan from one of them would have flat triangles, a
+            // fan from the middle can't.
+            let sum = solid.vec3(0.0, 0.0, 0.0)
+            for i in ids { sum = sum.plus(corners.points[i]) }
+            // In a face as thin as the weld, the middle may be one of the corners.
+            let middle = corner_at(mut corners, sum.times(1.0 / ids.len().to_f64()))
+            for i in 0..n { out.push([middle, full[i], full[(i + 1) % n]]) }
+        }
+    }
+    close_cracks(mut out)
+    // One that uses a corner twice is flat, and its sides cancel out.
+    [[corners.points[t[0]], corners.points[t[1]], corners.points[t[2]]] for t in out if t[0] != t[1] && t[1] != t[2] && t[2] != t[0]]
+}

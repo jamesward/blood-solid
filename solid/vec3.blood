@@ -1,0 +1,52 @@
+/// Points, directions and planes. Lengths are millimetres and Z is up.
+namespace solid
+
+/// Points closer to a plane than this (in mm) are on it.
+pub const solid.EPSILON: f64 = 0.00001
+
+@derive(Copy, std.Show)
+pub struct solid.Vec3 {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+}
+
+pub fn solid.vec3(x: f64, y: f64, z: f64) -> solid.Vec3 { solid.Vec3 { x, y, z } }
+
+pub fn solid.Vec3.plus(a: solid.Vec3, b: solid.Vec3) -> solid.Vec3 { solid.vec3(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn solid.Vec3.minus(a: solid.Vec3, b: solid.Vec3) -> solid.Vec3 { solid.vec3(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn solid.Vec3.times(a: solid.Vec3, k: f64) -> solid.Vec3 { solid.vec3(a.x * k, a.y * k, a.z * k) }
+pub fn solid.Vec3.dot(a: solid.Vec3, b: solid.Vec3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn solid.Vec3.cross(a: solid.Vec3, b: solid.Vec3) -> solid.Vec3 {
+    solid.vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+pub fn solid.Vec3.length(a: solid.Vec3) -> f64 { std.f64.sqrt(a.dot(a)) }
+
+/// The points `p` where `normal · p == offset`. The normal points out of the solid.
+@derive(Copy)
+priv struct Plane {
+    normal: solid.Vec3
+    offset: f64
+}
+
+priv fn flipped_plane(p: Plane) -> Plane { Plane { normal: p.normal.times(-1.0), offset: -p.offset } }
+
+/// How far `v` is in front of the plane.
+priv fn above(p: Plane, v: solid.Vec3) -> f64 { p.normal.dot(v) - p.offset }
+
+/// The plane of a polygon (Newell's method, which tolerates collinear points), or `None` when
+/// the polygon has no area.
+priv fn plane_of(points: [solid.Vec3]) -> Option<Plane> {
+    let n = solid.vec3(0.0, 0.0, 0.0)
+    let sum = solid.vec3(0.0, 0.0, 0.0)
+    for i in 0..points.len() {
+        let a = points[i]
+        let b = points[(i + 1) % points.len()]
+        n = n.plus(solid.vec3((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y)))
+        sum = sum.plus(a)
+    }
+    let size = n.length()
+    if points.len() < 3 || size < 0.000000001 { return .None }
+    let normal = n.times(1.0 / size)
+    .Some(Plane { normal, offset: normal.dot(sum) / points.len().to_f64() })
+}

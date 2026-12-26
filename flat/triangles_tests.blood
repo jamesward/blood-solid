@@ -1,0 +1,29 @@
+namespace flat
+
+priv fn sum_of(triangles: [[flat.Pt; 3]]) -> f64 {
+    let sum = 0.0
+    for t in triangles { sum += flat.turn(t[0], t[1], t[2]).to_f64() / 2_000_000.0 }
+    sum
+}
+
+test "triangles cover a region with holes exactly" {
+    let r = rect(0, 0, 40_000, 40_000)
+    for x in 0i64..4 { for y in 0i64..4 { r = r.subtract(rect(x * 9_000 + 2_000, y * 9_000 + 2_000, x * 9_000 + 7_000, y * 9_000 + 7_000)) } }
+    let t = r.triangles()
+    // At most corners plus two for each hole, less two: some are flat, and left out.
+    assert t.len() <= 4 + 16 * 4 + 16 * 2 - 2
+    assert sum_of(t) == r.area()
+}
+
+test "random regions: the triangles have the region's area, and none lies outside" {
+    let d = Dice { state: 31 }
+    for _ in 0..60 {
+        let r = tangle([[flat.pt(roll(mut d, 9_000), roll(mut d, 9_000)) for _ in 0..12], [flat.pt(roll(mut d, 9_000), roll(mut d, 9_000)) for _ in 0..9]]).offset(-40)
+        let t = r.triangles()
+        assert std.f64.abs(sum_of(t) - r.area()) < 0.0001
+        for c in t {
+            let middle = flat.pt((c[0].x + c[1].x + c[2].x) / 3, (c[0].y + c[1].y + c[2].y) / 3)
+            assert r.contains(middle) || flat.distance(r, middle) < 2.0
+        }
+    }
+}
