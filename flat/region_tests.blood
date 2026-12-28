@@ -212,6 +212,19 @@ test "the work an operation may do is bounded, and with enough of it the result 
     assert (try r.union_within(rect(0, 0, 5_000, 5_000), mut some)).is_err()
 }
 
+test "the memory an operation takes is bounded by its work, however often its outlines cross" {
+    // 1,000 walls each way, each crossing every wall of the other way.
+    let edges: Vec<flat.Edge> = []
+    for k in 0i64..1_000 {
+        flat.Region { loops: [rect(k * 100, 0, k * 100 + 60, 100_000).loops[0].clone(), rect(0, k * 100, 100_000, k * 100 + 60).loops[0].clone()] }.push_edges(mut edges, false)
+    }
+    let work = flat.Work { left: 10_000_000 }
+    let before = std.perf.heap_bytes()
+    assert (try flat.resolve_within(move edges, .Union, mut work)).is_err()
+    // All that was taken, freed or not: a few bytes for each step of work.
+    assert std.perf.heap_bytes() - before < 4 * 10_000_000
+}
+
 /// A ring between radii `outer` and `inner`, in millimetres, with `n` teeth of `tooth` on both
 /// sides: a very ragged outline.
 priv fn ragged(n: u64, outer: f64, inner: f64, tooth: f64) -> flat.Region {

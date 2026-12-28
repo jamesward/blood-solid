@@ -83,8 +83,9 @@ priv struct Split { edge: u64, at: flat.Pt, along: i64 }
 priv struct Span { left: i64, right: i64, low: i64, high: i64, piece: u64 }
 
 /// How much more work an operation on regions may do. A step is about one pair of pieces of
-/// outline looked at, and each piece that is kept costs 32 steps, for its memory. A
-/// program that takes outlines from anyone gives each job one, and so bounds its time and memory.
+/// outline looked at, and each piece costs 32 steps for its memory, at each stage that keeps
+/// it, as soon as it's made: a step takes at most a few bytes. A program that takes outlines
+/// from anyone gives each job one, and so bounds its time and memory.
 @derive(Copy)
 pub struct flat.Work { pub left: u64 }
 
@@ -177,6 +178,8 @@ priv fn untangled(move edges: Vec<flat.Edge>, mut work: flat.Work) -> Vec<flat.E
     for _ in 0..12 {
         if pieces.is_empty() { return pieces }
         // Only pieces in the same cell can meet. Each split is made in the cell where it is.
+        // Each pass keeps each piece again, in the grid.
+        spend(mut work, pieces.len() * PIECE)?
         let g = gridded([Seg { a: p.a, b: p.b } for p in pieces], mut work)?
         let splits: Vec<Split> = []
         let list: Vec<Span> = []
@@ -194,7 +197,7 @@ priv fn untangled(move edges: Vec<flat.Edge>, mut work: flat.Work) -> Vec<flat.E
             list.sort_by { p, q => p.left.cmp(q.left) }
             for i in 0..list.len() {
                 let p = list[i]
-                let tried: u64 = 0
+                let (tried, made): (u64, u64) = (0, splits.len())
                 for j in i + 1..list.len() {
                     let q = list[j]
                     if q.left > p.right + 1 { break }
@@ -202,11 +205,12 @@ priv fn untangled(move edges: Vec<flat.Edge>, mut work: flat.Work) -> Vec<flat.E
                     if q.low > p.high + 1 || q.high < p.low - 1 { continue }
                     meet(pieces[p.piece], p.piece, pieces[q.piece], q.piece, g, cell, mut splits)
                 }
-                spend(mut work, tried)?
+                // Each split is a piece more, paid for as it's found: crossings, not pairs
+                // looked at, are what fill the memory.
+                spend(mut work, tried + (splits.len() - made) * PIECE)?
             }
         }
         if splits.is_empty() { return pieces }
-        spend(mut work, splits.len() * PIECE)?
         splits.sort_by { s, t => match s.edge.cmp(t.edge) { .Equal => s.along.cmp(t.along), o => o } }
         let next: Vec<flat.Edge> = Vec.with_capacity(pieces.len() + splits.len())
         let at: u64 = 0
@@ -414,6 +418,8 @@ priv fn before(t: Tree, k: u64, adds: [(i64, i64)]) -> (i64, i64) {
 /// upright, the place below it. A level line goes up the plane, with the walls that it crosses
 /// in order, and counts those at the left.
 priv fn windings(all: [Wall], flip: bool, mut work: flat.Work) -> Vec<(i64, i64)> fails { flat.TooLarge } {
+    // The sweep keeps several times as much for each wall as the wall itself.
+    spend(mut work, all.len() * PIECE)?
     let segs: Vec<Seg> = []
     // The wall of each piece, and what passing it from left to right adds.
     let of: Vec<u64> = []
@@ -679,8 +685,8 @@ pub fn flat.Region.offset(r: flat.Region, by: i64) -> flat.Region {
 /// each corner, before it's done in two halves instead: the outlines of a ragged region, moved
 /// far, cross each other many times, but the first half takes the rags away. Most offsets need
 /// less than half of it.
-priv const TRY: u64 = 3 * PIECE
-priv const TRY_CORNER: u64 = 2 * PIECE
+priv const TRY: u64 = 8 * PIECE
+priv const TRY_CORNER: u64 = 4 * PIECE
 
 pub fn flat.Region.offset_within(r: flat.Region, by: i64, mut work: flat.Work) -> flat.Region fails { flat.TooLarge } {
     let distance = std.num.clamp(by, -flat.FAR, flat.FAR)
