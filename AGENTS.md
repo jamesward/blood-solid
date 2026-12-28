@@ -30,6 +30,17 @@ blood pkg fetch && blood check && blood lint && blood test
 - The README's example has its test in `solid/readme_tests.blood`.
 - Keep `blood lint` free of findings.
 
+## Hostile input
+
+Files, outlines, text and numbers may come from anyone. Keep these when changing the code:
+
+- `stl.decode` allocates only after the triangle count matches the file's length.
+- What grows with the square of the input has a budget or a search: `HOLLOW_LOOKS` (`stl.parts`), `LOOKS` and `MEASURES` (`stl.closest`), and the sorted search in `threemf`'s `joined`. The `@timeout` tests hold them.
+- `threemf` writes at most `NAME` characters of the name, and no triangle with a corner that isn't a number.
+- `flat.resolve` and `Region.offset` hold coordinates and distances within `flat.FAR`; `ARC_STEPS` caps an arc.
+- Counts of teeth, copies, sides, steps and rows have upper limits (`requires`, or a clamp).
+- These limits don't bound the whole cost: a program that runs untrusted models still needs limits of its own on input size, time and memory.
+
 ## Maintenance routine
 
 `.factory/MAINTENANCE.md`, run by a scheduled routine.

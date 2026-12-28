@@ -238,9 +238,17 @@ priv fn before(all: [Wall], by: Strips, i: u64, flip: bool) -> (i64, i64) {
     (first, second)
 }
 
+/// The farthest from the origin that a coordinate or an offset goes, in micrometres: 100 m. The
+/// products of coordinates that left and right are told by stay within an `i64`.
+pub const flat.FAR: i64 = 100_000_000
+
+priv fn held(p: flat.Pt) -> flat.Pt { flat.pt(std.num.clamp(p.x, -flat.FAR, flat.FAR), std.num.clamp(p.y, -flat.FAR, flat.FAR)) }
+
 /// The region that `rule` makes of two sets of closed outlines, which may cross, overlap and
-/// touch in any way.
+/// touch in any way. Points farther than `flat.FAR` are moved in to it.
 pub fn flat.resolve(move edges: Vec<flat.Edge>, rule: flat.Rule) -> flat.Region {
+    for i in 0..edges.len() { edges[i] = flat.Edge { a: held(edges[i].a), b: held(edges[i].b), second: edges[i].second } }
+    edges.retain { e => e.a != e.b }
     let all = walls(untangled(move edges))
     if all.is_empty() { return flat.Region.none() }
     let (rows, columns) = (strips(all, false), strips(all, true))
@@ -348,6 +356,7 @@ priv fn flat.Region.near(r: flat.Region, other: flat.Region) -> flat.Region {
     let (lo, hi) = other.bounds()
     let out = flat.Region.none()
     for l in r.loops {
+        if l.len() < 3 { continue }
         let (low, high) = flat.box_of(l)
         if low.x <= hi.x && high.x >= lo.x && low.y <= hi.y && high.y >= lo.y { out.loops.push(l.clone()) }
     }
@@ -392,14 +401,22 @@ pub fn flat.Region.contains(r: flat.Region, p: flat.Pt) -> bool {
 
 /// How far the straight pieces of an arc may be off it, in micrometres.
 priv const ARC_ERROR: f64 = 12.0
+/// The most pieces of one corner's arc, however far out it is.
+priv const ARC_STEPS: f64 = 512.0
 
 /// The point `x` and `y` micrometres farther.
 pub fn flat.moved(p: flat.Pt, x: f64, y: f64) -> flat.Pt { flat.pt(p.x + std.f64.round(x).to_i64(), p.y + std.f64.round(y).to_i64()) }
 
 /// The region grown by `distance` micrometres on every side, with round corners, or shrunk
-/// when it's negative.
-pub fn flat.Region.offset(r: flat.Region, distance: i64) -> flat.Region {
+/// when it's negative. No more than `flat.FAR` either way.
+pub fn flat.Region.offset(r: flat.Region, by: i64) -> flat.Region {
+    let distance = std.num.clamp(by, -flat.FAR, flat.FAR)
     if distance == 0 || r.is_empty() { return r.clone() }
+    if distance < 0 {
+        // Nothing is left of what's narrower than twice the distance.
+        let (lo, hi) = r.bounds()
+        if -2 * distance >= std.num.min(hi.x - lo.x, hi.y - lo.y) { return flat.Region.none() }
+    }
     let d = distance.to_f64()
     let step = 2.0 * std.f64.acos(std.f64.max(1.0 - ARC_ERROR / std.f64.abs(d), 0.5))
     let edges: Vec<flat.Edge> = []
@@ -423,7 +440,8 @@ pub fn flat.Region.offset(r: flat.Region, distance: i64) -> flat.Region {
             if (cross > 0.0) == (d > 0.0) {
                 // A gap to close: an arc about the corner.
                 let steps = std.f64.ceil(std.f64.abs(angle) / step)
-                for k in 1..std.f64.max(steps, 1.0).to_u64() {
+                let steps = std.f64.clamp(steps, 1.0, ARC_STEPS)
+                for k in 1..steps.to_u64() {
                     let (s, c) = std.f64.sin_cos(angle * k.to_f64() / steps)
                     path.push(flat.moved(p, (uy * c + ux * s) * d, (uy * s - ux * c) * d))
                 }
@@ -457,6 +475,10 @@ pub fn flat.Region.simplified(r: flat.Region, tolerance: i64) -> flat.Region {
     let edges: Vec<flat.Edge> = []
     let same = true
     for l in r.loops {
+        if l.len() < 3 {
+            same = false
+            continue
+        }
         // The first point and the one farthest from it stay, and split the ring in two.
         let far: u64 = 0
         for i in 1..l.len() { if flat.apart(l[0], l[i]) > flat.apart(l[0], l[far]) { far = i } }

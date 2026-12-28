@@ -122,3 +122,21 @@ test "holes go with the island they are in" {
     assert islands.len() == 2
     for i in islands { assert i.loops.len() == 2 && i.area() > 0.0 }
 }
+
+test "points and offsets past `flat.FAR` are moved in to it" {
+    let huge = i64.MAX
+    let edges: Vec<flat.Edge> = [flat.Edge { a: flat.pt(-huge, -huge), b: flat.pt(huge, -huge), second: false }, flat.Edge { a: flat.pt(huge, -huge), b: flat.pt(0, huge), second: false }, flat.Edge { a: flat.pt(0, huge), b: flat.pt(-huge, -huge), second: false }]
+    let r = flat.resolve(move edges, .Union)
+    let (lo, hi) = r.bounds()
+    assert lo == flat.pt(-flat.FAR, -flat.FAR) && hi == flat.pt(flat.FAR, flat.FAR)
+    assert r.offset(-huge).is_empty()
+    let _ = r.offset(huge)
+}
+
+test "outlines with no points are passed over" {
+    let empty = flat.Region { loops: [[]] }
+    let square = flat.Region { loops: [[flat.pt(0, 0), flat.pt(10, 0), flat.pt(10, 10), flat.pt(0, 10)]] }
+    assert empty.intersect(square).is_empty()
+    assert square.subtract(empty) == square
+    assert empty.simplified(1).is_empty()
+}

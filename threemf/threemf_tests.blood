@@ -48,3 +48,42 @@ test "parts side by side on the bed are objects of their own, others stay togeth
     assert two(20.0f32, 5.0f32).count("<object ") == 1
     assert two(9.0f32, 0.0f32).count("<object ") == 1
 }
+
+test "a long name is cut short" {
+    let name = "x".repeat(100_000)
+    let xml = threemf.model_xml(pyramid(), name)
+    assert xml.len() < 3000
+}
+
+test "corners that aren't numbers are left out" {
+    let triangles = pyramid()
+    triangles.push(stl.Triangle { a: p(std.f32.from_bits(0x7fc00000), 0.0f32, 0.0f32), b: triangles[0].b, c: triangles[0].c })
+    let xml = threemf.model_xml(triangles, "Pyramid")
+    assert xml.count("<triangle ") == 4 && !xml.contains("NaN")
+}
+
+@timeout(ms: 8000)
+test "any number of triangles on one edge are paired in time" {
+    let (o, top) = (p(0.0f32, 0.0f32, 0.0f32), p(0.0f32, 0.0f32, 1.0f32))
+    let fan: Vec<stl.Triangle> = []
+    for i in 0..30_000u64 {
+        let x = i.to_f32() + 1.0f32
+        fan.push(stl.Triangle { a: o, b: top, c: p(x, 1.0f32, 0.0f32) })
+        fan.push(stl.Triangle { a: top, b: o, c: p(x, 2.0f32, 0.0f32) })
+    }
+    assert threemf.model_xml(fan, "Fan").count("<triangle ") == 60_000
+}
+
+/// Strips of triangles whose boxes, seen from above, all overlap.
+@timeout(ms: 20000)
+test "parts that stay together are boxed in time" {
+    let strips: Vec<stl.Triangle> = []
+    for s in 0..200u64 {
+        let z = s.to_f32() * 2.0f32
+        for i in 0..2000u64 {
+            let x = i.to_f32()
+            strips.push(stl.Triangle { a: p(x, 0.0f32, z), b: p(x + 1.0f32, 0.0f32, z), c: p(x, 1.0f32, z) })
+        }
+    }
+    assert threemf.model_xml(strips, "Strips").count("<object ") == 1
+}

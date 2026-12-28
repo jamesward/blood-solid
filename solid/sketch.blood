@@ -5,7 +5,7 @@ namespace solid
 /// A flat area in the plane of x and y. Every operation returns a new one.
 pub struct solid.Sketch { priv area: flat.Region }
 
-priv fn um(mm: f64) -> i64 { std.f64.round(mm * 1_000.0).to_i64() }
+priv fn um(mm: f64) -> i64 { std.num.clamp(std.f64.round(mm * 1_000.0).to_i64(), -flat.FAR, flat.FAR) }
 
 /// Outlines as they come, which may overlap.
 priv fn sketched(loops: [Vec<flat.Pt>]) -> solid.Sketch {
@@ -127,7 +127,7 @@ priv fn Level.between(l: Level, p: flat.Pt, q: flat.Pt, along: f64) -> solid.Vec
 /// Pulled up to `height` while it turns by `degrees` about the Z axis and grows or shrinks to
 /// `top` times its size: a taper with 0 degrees, a twisted vase or a helical gear with 1.0.
 pub fn solid.Sketch.twist(s: solid.Sketch, height: f64, degrees: f64, top: f64) -> solid.Solid
-    requires height > 0.0 && top > 0.0 {
+    requires height > 0.0 && top > 0.0 && degrees >= -30_000.0 && degrees <= 30_000.0 {
     // 3 degrees a step at the most.
     let steps = std.f64.max(std.f64.ceil(std.f64.abs(degrees) / 3.0), 1.0).to_u64()
     s.form(height, steps) { t => (1.0 + (top - 1.0) * t, degrees * t) }
@@ -137,7 +137,7 @@ pub fn solid.Sketch.twist(s: solid.Sketch, height: f64, degrees: f64, top: f64) 
 /// from 0.0 to 1.0, and returns how large the sketch is there and by how many degrees it's
 /// turned.
 pub fn solid.Sketch.form(s: solid.Sketch, height: f64, steps: u64, shape: |f64| -> (f64, f64)) -> solid.Solid
-    requires height > 0.0 && steps >= 1 {
+    requires height > 0.0 && steps >= 1 && steps <= 10_000 {
     let levels: Vec<Level> = []
     for k in 0..=steps { levels.push(level(height, k.to_f64() / steps.to_f64(), shape)) }
     let turns = turning(levels)
@@ -151,7 +151,7 @@ pub fn solid.Sketch.form(s: solid.Sketch, height: f64, steps: u64, shape: |f64| 
 /// Like `form`, but hollow and open at the top: a vase, a cup or a bowl, with a wall of `wall`
 /// where the size is 1.0, and a floor of `floor`.
 pub fn solid.Sketch.vessel(s: solid.Sketch, height: f64, steps: u64, wall: f64, floor: f64, shape: |f64| -> (f64, f64)) -> solid.Solid
-    requires height > 0.0 && steps >= 1 && wall > 0.0 && floor > 0.0 && floor < height {
+    requires height > 0.0 && steps >= 1 && steps <= 10_000 && wall > 0.0 && floor > 0.0 && floor < height {
     let levels: Vec<Level> = []
     for k in 0..=steps { levels.push(level(height, k.to_f64() / steps.to_f64(), shape)) }
     let turns = turning(levels)
@@ -224,13 +224,13 @@ pub fn solid.Sketch.revolve(s: solid.Sketch) -> solid.Solid {
 /// with their axes `(teeth_a + teeth_b) * module / 2` apart. The flanks are involutes with a
 /// pressure angle of 20 degrees. There's 0.1 mm of play in it; `grow(-0.1)` adds 0.2.
 pub fn solid.gear(teeth: u64, module: f64) -> solid.Sketch
-    requires teeth >= 6 && module > 0.0 { toothed(teeth, module, 1.25, 1.0, -0.05) }
+    requires teeth >= 6 && teeth <= 1_000 && module > 0.0 { toothed(teeth, module, 1.25, 1.0, -0.05) }
 
 /// A ring with teeth inside and `rim` mm of material behind them, for a gear of `module` to run in, with
 /// their axes `(teeth - teeth_of_gear) * module / 2` apart. Its outer radius is
 /// `teeth * module / 2 + 1.25 * module + rim`. A gap between two teeth is at +x.
 pub fn solid.ring_gear(teeth: u64, module: f64, rim: f64) -> solid.Sketch
-    requires teeth >= 12 && module > 0.0 && rim > 0.0 {
+    requires teeth >= 12 && teeth <= 1_000 && module > 0.0 && rim > 0.0 {
     // Its teeth are a little shorter than a rack's, to clear the roots of small gears.
     solid.circle((teeth.to_f64() / 2.0 + 1.25) * module + rim).subtract(toothed(teeth, module, 0.8, 1.25, 0.05))
 }
@@ -273,7 +273,7 @@ pub fn solid.stroke(points: [(f64, f64)], width: f64) -> solid.Sketch
 
 /// `count` of it, evenly around the origin, the first where it is.
 pub fn solid.Sketch.around(s: solid.Sketch, count: u64) -> solid.Sketch
-    requires count >= 1 {
+    requires count >= 1 && count <= 1_000 {
     let out = s.clone()
     for i in 1..count { out = out.union(s.rotate(360.0 * i.to_f64() / count.to_f64())) }
     out
@@ -281,7 +281,7 @@ pub fn solid.Sketch.around(s: solid.Sketch, count: u64) -> solid.Sketch
 
 /// `count` of it in a row, each `x` and `y` farther than the one before.
 pub fn solid.Sketch.row(s: solid.Sketch, count: u64, x: f64, y: f64) -> solid.Sketch
-    requires count >= 1 {
+    requires count >= 1 && count <= 1_000 {
     let out = s.clone()
     for i in 1..count { out = out.union(s.translate(x * i.to_f64(), y * i.to_f64())) }
     out
