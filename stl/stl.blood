@@ -131,6 +131,10 @@ pub fn stl.report(triangles: [stl.Triangle]) -> stl.Report {
     stl.Report { triangles: triangles.len(), min, max, volume, watertight }
 }
 
+/// How many boxes `stl.parts` compares to find which part is around a hollow. Past it, a hollow
+/// is a part of its own: a file can hold shells by the hundred thousand.
+priv const HOLLOW_LOOKS: u64 = 20_000_000
+
 /// The parts of a model that nothing connects, as the numbers of their triangles, the largest
 /// first. A hollow belongs to the part around it.
 pub fn stl.parts(triangles: [stl.Triangle]) -> Vec<Vec<u64>> {
@@ -141,9 +145,11 @@ pub fn stl.parts(triangles: [stl.Triangle]) -> Vec<Vec<u64>> {
     }
     all.sort_by { a, b => if std.f64.abs(a.report.volume) > std.f64.abs(b.report.volume) { .Less } else if std.f64.abs(a.report.volume) < std.f64.abs(b.report.volume) { .Greater } else { .Equal } }
     let kept: Vec<Shell> = []
+    let looked: u64 = 0
     for s in all {
         let around: Option<u64> = .None
-        if s.report.volume < 0.0 {
+        if s.report.volume < 0.0 && looked < HOLLOW_LOOKS {
+            looked += kept.len()
             // The last one that fits is the smallest.
             for k in 0..kept.len() { if within(s.report, kept[k].report) { around = .Some(k) } }
         }

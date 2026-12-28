@@ -8,7 +8,9 @@ priv const WELD: f64 = 0.0001
 priv struct Cell { x: i64, y: i64, z: i64 }
 
 priv fn cell_of(p: solid.Vec3) -> Cell {
-    Cell { x: std.f64.floor(p.x / WELD).to_i64(), y: std.f64.floor(p.y / WELD).to_i64(), z: std.f64.floor(p.z / WELD).to_i64() }
+    // Held well inside an `i64`, for its neighbours' sake.
+    let cell: fn(f64) -> i64 = { v => std.num.clamp(std.f64.floor(v / WELD).to_i64(), -1_000_000_000_000_000, 1_000_000_000_000_000) }
+    Cell { x: cell(p.x), y: cell(p.y), z: cell(p.z) }
 }
 
 /// Distinct corners, found by the cell of space they're in. A cell has room for several: `cells`

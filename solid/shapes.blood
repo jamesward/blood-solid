@@ -38,7 +38,7 @@ pub fn solid.cylinder(radius: f64, height: f64) -> solid.Solid
 
 /// A regular prism whose corners are `radius` from the axis: 6 sides for a nut or a hex hole.
 pub fn solid.prism(sides: u64, radius: f64, height: f64) -> solid.Solid
-    requires sides >= 3 && radius > 0.0 && height > 0.0 {
+    requires sides >= 3 && sides <= 10_000 && radius > 0.0 && height > 0.0 {
     solid.extrude(round_points(sides, radius), height)
 }
 

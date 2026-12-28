@@ -67,25 +67,34 @@ priv fn clear(alo: V, ahi: V, blo: V, bhi: V, room: f64) -> bool {
 
 priv fn middle(alo: f64, ahi: f64, blo: f64, bhi: f64) -> f32 { ((std.f64.max(alo, blo) + std.f64.min(ahi, bhi)) / 2.0).to_f32() }
 
+/// How many boxes `stl.closest` looks at, and how many pairs of triangles it measures, before it
+/// gives up.
+priv const LOOKS: u64 = 200_000_000
+priv const MEASURES: u64 = 2_000_000
+
 /// The least distance between two of the parts, which `stl.parts` gives. `None` if it's `within`
 /// or more, and for a model with too much close together to look through.
 pub fn stl.closest(triangles: [stl.Triangle], parts: [Vec<u64>], within: f64) -> Option<stl.Gap> {
     let boxes = [stl.report([triangles[i] for i in p]) for p in parts]
     let pieces: Vec<Piece> = []
+    let looked: u64 = 0
     for k in 0..parts.len() {
         for i in parts[k] {
             let t = [v(triangles[i].a), v(triangles[i].b), v(triangles[i].c)]
             let lo = V { x: std.f64.min(t[0].x, std.f64.min(t[1].x, t[2].x)), y: std.f64.min(t[0].y, std.f64.min(t[1].y, t[2].y)), z: std.f64.min(t[0].z, std.f64.min(t[1].z, t[2].z)) }
             let hi = V { x: std.f64.max(t[0].x, std.f64.max(t[1].x, t[2].x)), y: std.f64.max(t[0].y, std.f64.max(t[1].y, t[2].y)), z: std.f64.max(t[0].z, std.f64.max(t[1].z, t[2].z)) }
-            let near = false
-            for o in 0..parts.len() { if o != k && !clear(lo, hi, v(boxes[o].min), v(boxes[o].max), within) { near = true } }
+            let near = for o in 0..parts.len() {
+                looked += 1
+                if o != k && !clear(lo, hi, v(boxes[o].min), v(boxes[o].max), within) { break true }
+            } else { false }
+            if looked > LOOKS { return .None }
             if near { pieces.push(Piece { corners: t, lo, hi, part: k }) }
         }
     }
     pieces.sort_by { a, b => if a.lo.x < b.lo.x { .Less } else if a.lo.x > b.lo.x { .Greater } else { .Equal } }
     let least = within
     let best: Option<stl.Gap> = .None
-    let looked: u64 = 0
+    let measured: u64 = 0
     for i in 0..pieces.len() {
         let a = pieces[i].clone()
         for j in i + 1..pieces.len() {
@@ -93,6 +102,8 @@ pub fn stl.closest(triangles: [stl.Triangle], parts: [Vec<u64>], within: f64) ->
             if b.lo.x - a.hi.x >= least { break }
             looked += 1
             if a.part == b.part || clear(a.lo, a.hi, b.lo, b.hi, least) { continue }
+            measured += 1
+            if measured > MEASURES { return .None }
             let d = apart(a.corners, b.corners)
             if d < least {
                 least = d
@@ -100,7 +111,7 @@ pub fn stl.closest(triangles: [stl.Triangle], parts: [Vec<u64>], within: f64) ->
                 best = .Some(stl.Gap { distance: d, at: stl.Point { x: middle(a.lo.x, a.hi.x, b.lo.x, b.hi.x), y: middle(a.lo.y, a.hi.y, b.lo.y, b.hi.y), z: middle(a.lo.z, a.hi.z, b.lo.z, b.hi.z) } })
             }
         }
-        if looked > 200_000_000 { return .None }
+        if looked > LOOKS { return .None }
     }
     best
 }

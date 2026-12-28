@@ -107,8 +107,8 @@ pub fn solid.Solid.on_bed(s: solid.Solid) -> solid.Solid {
 
 /// `count` of it, evenly around the Z axis, the first where it is.
 pub fn solid.Solid.around(s: solid.Solid, count: u64) -> solid.Solid
-    requires count >= 1 { solid.union_all([s.rotate_z(360.0 * i.to_f64() / count.to_f64()) for i in 0..count]) }
+    requires count >= 1 && count <= 1_000 { solid.union_all([s.rotate_z(360.0 * i.to_f64() / count.to_f64()) for i in 0..count]) }
 
 /// `count` of it in a row, each `x`, `y` and `z` farther than the one before.
 pub fn solid.Solid.row(s: solid.Solid, count: u64, x: f64, y: f64, z: f64) -> solid.Solid
-    requires count >= 1 { solid.union_all([s.translate(x * i.to_f64(), y * i.to_f64(), z * i.to_f64()) for i in 0..count]) }
+    requires count >= 1 && count <= 1_000 { solid.union_all([s.translate(x * i.to_f64(), y * i.to_f64(), z * i.to_f64()) for i in 0..count]) }

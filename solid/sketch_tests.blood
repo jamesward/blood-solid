@@ -127,3 +127,14 @@ test "a vase with a belly is closed and as large as it should be, and so is an o
     let bow = plate(solid.polygon([(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)]))
     assert bow.closed && near(bow.volume, 50.0, 0.01)
 }
+
+test "sizes that are huge or infinite don't trap" {
+    let far = std.f64.INFINITY
+    assert !solid.polygon([(0.0, 0.0), (3.0e6, 0.0), (0.0, 3.0e6)]).is_empty()
+    assert !solid.circle(far).is_empty()
+    assert solid.rect(1.0, 1.0).translate(far, 0.0).is_empty()
+    assert solid.rect(10.0, 10.0).grow(-1.0e300).is_empty()
+    assert !solid.rect(10.0, 10.0).grow(far).is_empty()
+    let _ = solid.block(1.0, 1.0, 1.0).translate(1.0e15, 0.0, 0.0).triangles()
+    let _ = solid.block(far, 1.0, 1.0).triangles()
+}

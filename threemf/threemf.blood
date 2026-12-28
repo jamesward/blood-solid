@@ -5,10 +5,16 @@ namespace threemf
 priv const TYPES: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/></Types>\n"
 priv const RELATIONS: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/></Relationships>\n"
 
+/// The most characters of the model's name that are written: it's repeated for every object.
+priv const NAME: u64 = 256
+
 /// Text for an XML element or attribute. Characters that XML can't hold become spaces.
 priv fn escaped(text: str) -> str {
     let out = ""
+    let count: u64 = 0
     for c in text.chars() {
+        if count == NAME { break }
+        count += 1
         if c == 38 { out.push("&amp;") } else if c == 60 { out.push("&lt;") } else if c == 62 { out.push("&gt;") } else if c == 34 { out.push("&quot;") } else if c < 32 || c == 0xfffe || c == 0xffff { out.push(" ") } else { std.text.push_char(mut out, c) }
     }
     out
@@ -30,7 +36,9 @@ priv fn side(p: stl.Point, q: stl.Point, r: stl.Point, at_p: u64, at_q: u64) -> 
     // Two directions across the edge, the same for every triangle on it.
     let (ax, ay, az) = if std.f64.abs(ex) < 0.6 * size { (0.0f64, ez, -ey) } else { (-ez, 0.0f64, ex) }
     let (bx, by, bz) = (ey * az - ez * ay, ez * ax - ex * az, ex * ay - ey * ax)
-    let turn = std.f64.atan2((rx * bx + ry * by + rz * bz) / size, rx * ax + ry * ay + rz * az)
+    let angle = std.f64.atan2((rx * bx + ry * by + rz * bz) / size, rx * ax + ry * ay + rz * az)
+    // Both ends of the range are the same direction.
+    let turn = if angle <= -std.f64.PI { std.f64.PI } else { angle }
     Side { lo, hi, at_lo: if up { at_p } else { at_q }, at_hi: if up { at_q } else { at_p }, up, turn }
 }
 
@@ -41,6 +49,16 @@ priv fn root(mut parents: Vec<u64>, i: u64) -> u64 {
         at = parents[at]
     }
     at
+}
+
+/// How many of `sides`, sorted by `turn`, turn less than `turn`, or as much if `too`.
+priv fn before(sides: [Side], turn: f64, too: bool) -> u64 {
+    let (from, to) = (0u64, sides.len())
+    while from < to {
+        let mid = from + (to - from) / 2
+        if sides[mid].turn < turn || (too && sides[mid].turn == turn) { from = mid + 1 } else { to = mid }
+    }
+    from
 }
 
 /// For each corner of each triangle, a corner that stands for all those it's one with: those
@@ -60,31 +78,29 @@ priv fn joined(triangles: [stl.Triangle]) -> Vec<u64> {
     while from < sides.len() {
         let to = from + 1
         while to < sides.len() && sides[to].lo == sides[from].lo && sides[to].hi == sides[from].hi { to += 1 }
+        // Sorted by turn and searched, since a file can put any number of triangles on an edge.
+        let down: Vec<Side> = [sides[k] for k in from..to if !sides[k].up]
+        down.sort_by { p, q => if p.turn < q.turn { .Less } else if p.turn > q.turn { .Greater } else { .Equal } }
         for i in from..to {
             let s = sides[i]
-            if !s.up { continue }
-            // The other face of the same material is the first one met turning inwards.
-            let best: Option<(f64, u64)> = .None
-            for k in from..to {
-                if sides[k].up { continue }
-                let between = std.f64.rem_euclid(s.turn - sides[k].turn, 2.0 * std.f64.PI)
-                if best is .Some((least, _)) && least <= between { continue }
-                best = .Some((between, k))
-            }
-            if best is .Some((_, k)) {
-                let (p, q) = (root(mut parents, s.at_lo), root(mut parents, sides[k].at_lo))
-                parents[p] = q
-                let (v, w) = (root(mut parents, s.at_hi), root(mut parents, sides[k].at_hi))
-                parents[v] = w
-            }
+            if !s.up || down.is_empty() { continue }
+            // The other face of the same material is the first one met turning inwards: the
+            // greatest turn up to this one's, or else the greatest of all.
+            let upto = before(down, s.turn, true)
+            let nearest = if upto == 0 { down[down.len() - 1].turn } else { down[upto - 1].turn }
+            let other = down[before(down, nearest, false)]
+            let (p, q) = (root(mut parents, s.at_lo), root(mut parents, other.at_lo))
+            parents[p] = q
+            let (v, w) = (root(mut parents, s.at_hi), root(mut parents, other.at_hi))
+            parents[v] = w
         }
         from = to
     }
     [root(mut parents, i) for i in 0..triangles.len() * 3]
 }
 
-/// Some triangles, and the box around them seen from above.
-priv struct Group { triangles: Vec<u64>, box: stl.Report }
+/// Some triangles, and the box around them.
+priv struct Group { triangles: Vec<u64>, min: stl.Point, max: stl.Point }
 
 /// Which triangles make which object. Parts with room between them are objects of their own, for
 /// a slicer to arrange or leave out; parts whose boxes overlap, such as a hinge's or a hollow
@@ -99,22 +115,24 @@ priv fn objects(triangles: [stl.Triangle]) -> Vec<Vec<u64>> {
     let groups: Vec<Group> = []
     for part in parts {
         let all = part.clone()
-        let box = stl.report([triangles[i] for i in all])
+        let report = stl.report([triangles[i] for i in all])
+        let (min, max) = (report.min, report.max)
         // Growing may reach a group that was passed already, so this starts again after each.
         let k: u64 = 0
         while k < groups.len() {
-            let b = groups[k].box
-            if box.min.x < b.max.x && b.min.x < box.max.x && box.min.y < b.max.y && b.min.y < box.max.y {
+            let (low, high) = (groups[k].min, groups[k].max)
+            if min.x < high.x && low.x < max.x && min.y < high.y && low.y < max.y {
                 let g = groups.swap_remove(k) ?? break
                 for i in g.triangles { all.push(i) }
-                box = stl.report([triangles[i] for i in all])
+                min = stl.Point { x: std.f32.min(min.x, g.min.x), y: std.f32.min(min.y, g.min.y), z: std.f32.min(min.z, g.min.z) }
+                max = stl.Point { x: std.f32.max(max.x, g.max.x), y: std.f32.max(max.y, g.max.y), z: std.f32.max(max.z, g.max.z) }
                 k = 0
             } else { k += 1 }
         }
-        groups.push(Group { triangles: all, box })
+        groups.push(Group { triangles: all, min, max })
     }
     if groups.len() > 16 { return whole }
-    for g in groups { if g.box.min.z > floor + 0.01f32 { return whole } }
+    for g in groups { if g.min.z > floor + 0.01f32 { return whole } }
     [g.triangles.clone() for g in groups]
 }
 
@@ -137,9 +155,14 @@ priv fn add_mesh(mut out: str, solid: [stl.Triangle]) {
     out.push("</triangles>\n</mesh>")
 }
 
-/// The model part. Triangles that have shrunk to a line are left out, as the format demands.
+priv fn finite(p: stl.Point) -> bool {
+    std.f32.is_finite(p.x) && std.f32.is_finite(p.y) && std.f32.is_finite(p.z)
+}
+
+/// The model part. Triangles that have shrunk to a line, or have a corner that isn't a number, are
+/// left out, as the format demands. Only the first 256 characters of `name` are written.
 pub fn threemf.model_xml(triangles: [stl.Triangle], name: str) -> str {
-    let solid = [t for t in triangles if t.a != t.b && t.b != t.c && t.c != t.a]
+    let solid = [t for t in triangles if finite(t.a) && finite(t.b) && finite(t.c) && t.a != t.b && t.b != t.c && t.c != t.a]
     let parts = objects(solid)
     let title = escaped(name)
     let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n<metadata name=\"Title\">${title}</metadata>\n<metadata name=\"Application\">blood-cad</metadata>\n<resources>"
