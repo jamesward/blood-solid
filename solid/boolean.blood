@@ -1,13 +1,45 @@
 /// Union, subtraction and intersection, with a binary space partition (BSP) of each solid.
 namespace solid
 
-/// One plane of a partition, and the nodes in front of it and behind it. A missing child is a
-/// leaf: outside the solid in front, inside it behind.
+/// A partition of space by the planes of a solid's faces (a binary space partition), as
+/// chains. A chain is planes one after another, each behind the one before: what is behind all
+/// of them is inside the solid, and what is in front of one goes on to the chain in front of
+/// it, or is outside when there is none. A convex solid is one chain, as long as it has faces,
+/// so each chain has a tree of bounds over its planes to find the few that a face isn't behind.
+priv struct Chain {
+    planes: Vec<Plane>
+    fronts: Vec<Option<u64>>
+    /// The planes in an order that keeps neighbours in space together.
+    spatial: Vec<u64>
+    /// By node of a tree over `spatial`: each node has a range, its left half next, and the node
+    /// of its right half in `right`. Ranges of `LEAF` or fewer aren't halved.
+    bounds: Vec<Bound>
+    right: Vec<u64>
+}
+
+priv const LEAF: u64 = 8
+
+/// What bounds how far in front of any of some planes a point is: each normal is within
+/// `spread` of `normal`, and `at` is at most `most` in front of each.
 @derive(Copy)
-priv struct Node {
-    plane: Plane
-    front: Option<u64> = .None
-    back: Option<u64> = .None
+priv struct Bound { at: solid.Vec3, normal: solid.Vec3, spread: f64, most: f64 }
+
+/// What a face that is made or kept costs, in steps of `flat.Work`, for its memory. A step is
+/// about one face tested against one plane, or one node of a tree looked at.
+priv const FACE: u64 = 64
+
+priv fn spend(mut work: flat.Work, steps: u64) fails { flat.TooLarge } {
+    if steps > work.left {
+        work.left = 0
+        fail flat.TooLarge { work: steps }
+    }
+    work.left -= steps
+}
+
+/// Traps, for a boolean that can't fail but had more to do than `flat.WORK`.
+priv fn too_large() -> solid.Solid {
+    assert false
+    solid.empty()
 }
 
 /// Which way a face goes when it lies on a plane of the partition: which side counts as its own
@@ -54,34 +86,224 @@ priv fn part_of(f: Face, move points: Vec<solid.Vec3>) -> Option<Face> {
     if plane_of(points) is .Some(_) { .Some(Face { points, plane: f.plane }) } else { .None }
 }
 
-priv fn partition(faces: [Face]) -> Vec<Node> {
-    let nodes: Vec<Node> = []
-    // Faces still to place, each batch with the node and side it hangs from.
-    let todo: Vec<(Vec<Face>, Option<(u64, bool)>)> = [(faces.to_vec(), .None)]
+priv fn partition(faces: [Face], mut work: flat.Work) -> Vec<Chain> fails { flat.TooLarge } {
+    let chains: Vec<Chain> = []
+    // Faces still to place, each batch with the chain and plane it is in front of.
+    let todo: Vec<(Vec<Face>, Option<(u64, u64)>)> = [(faces.to_vec(), .None)]
     while todo.len() > 0 {
         let .Ok((batch, from)) = try todo.pop() else { break }
         if batch.is_empty() { continue }
-        let at = nodes.len()
-        // The middle face, not the first: neighbours in the list are neighbours in space.
-        let plane = batch[batch.len() / 2].plane
-        nodes.push(Node { plane })
-        if from is .Some((parent, is_front)) {
-            if is_front { nodes[parent].front = .Some(at) } else { nodes[parent].back = .Some(at) }
+        let at = chains.len()
+        if from is .Some((parent, i)) { chains[parent].fronts[i] = .Some(at) }
+        let (chain, fronts) = chain_of(move batch, mut work)?
+        chains.push(chain)
+        let i: u64 = 0
+        for front in move fronts {
+            if !front.is_empty() { todo.push((front, .Some((at, i)))) }
+            i += 1
         }
+    }
+    chains
+}
+
+/// The chain of `batch`, and what is in front of each of its planes. The first plane is the
+/// middle face's, then those of the middles of each half, and so on: neighbours in the list are
+/// neighbours in space, so planes that cut the batch about in half come first.
+priv fn chain_of(move batch: Vec<Face>, mut work: flat.Work) -> (Chain, Vec<Vec<Face>>) fails { flat.TooLarge } {
+    spend(mut work, batch.len() * FACE)?
+    let faces = in_space_order(move batch)
+    let n = faces.len()
+    let order: Vec<u64> = Vec.with_capacity(n)
+    let halves: std.VecDeque<(u64, u64)> = std.VecDeque.new()
+    halves.push_back((0u64, n))
+    while halves.pop_front() is .Some((lo, hi)) {
+        if lo >= hi { continue }
+        let mid = (lo + hi) / 2
+        order.push(mid)
+        halves.push_back((lo, mid))
+        halves.push_back((mid + 1, hi))
+    }
+    let own = [box_of(f) for f in faces]
+    let (boxes, box_right): (Vec<(solid.Vec3, solid.Vec3)>, Vec<u64>) = ([], [])
+    boxes_over(own, 0, n, mut boxes, mut box_right)
+    let alive: Vec<bool> = Vec.filled(n, true)
+    let (planes, anchors): (Vec<Plane>, Vec<solid.Vec3>) = ([], [])
+    // Each plane's face, by its place in space.
+    let places: Vec<(u64, u64)> = []
+    let fronts: Vec<Vec<Face>> = []
+    let near: Vec<u64> = []
+    for i in order {
+        if !alive[i] { continue }
+        alive[i] = false
+        let plane = faces[i].plane
+        places.push((i, planes.len()))
+        planes.push(plane)
+        anchors.push(centre(faces[i]))
         let front: Vec<Face> = []
-        let back: Vec<Face> = []
-        for f in move batch {
-            let side = sides_of(f, plane)
-            if side == 1 { front.push(f) } else if side == 2 { back.push(f) } else if side == 3 {
-                let parts = split(f, plane)
+        near.clear()
+        let looked = faces_near(boxes, box_right, own, plane, 0, 0, n, mut near)
+        spend(mut work, looked + near.len())?
+        for j in near {
+            if !alive[j] { continue }
+            let side = sides_of(faces[j], plane)
+            if side == 0 { alive[j] = false } else if side == 1 {
+                front.push(faces[j].clone())
+                alive[j] = false
+            } else if side == 3 {
+                let parts = split(faces[j], plane)
                 if parts.front is .Some(p) { front.push(p.clone()) }
-                if parts.back is .Some(p) { back.push(p.clone()) }
+                if parts.back is .Some(p) { faces[j] = p.clone() } else { alive[j] = false }
             }
         }
-        todo.push((front, .Some((at, true))))
-        todo.push((back, .Some((at, false))))
+        spend(mut work, front.len() * FACE)?
+        fronts.push(front)
     }
-    nodes
+    places.sort()
+    let spatial = [p.1 for p in places]
+    let (bounds, right): (Vec<Bound>, Vec<u64>) = ([], [])
+    bounds_over(planes, anchors, spatial, 0, planes.len(), mut bounds, mut right)
+    (Chain { fronts: Vec.filled(planes.len(), Option<u64>.None), planes, spatial, bounds, right }, fronts)
+}
+
+/// The faces in the order of their centres along a curve that fills space (Z-order), so that
+/// faces near in the list are near in space.
+priv fn in_space_order(move faces: Vec<Face>) -> Vec<Face> {
+    let centres = [centre(f) for f in faces]
+    let lo = solid.vec3(std.f64.MAX, std.f64.MAX, std.f64.MAX)
+    let hi = lo.times(-1.0)
+    for c in centres {
+        lo = solid.vec3(std.f64.min(lo.x, c.x), std.f64.min(lo.y, c.y), std.f64.min(lo.z, c.z))
+        hi = solid.vec3(std.f64.max(hi.x, c.x), std.f64.max(hi.y, c.y), std.f64.max(hi.z, c.z))
+    }
+    let size = std.f64.max(std.f64.max(hi.x - lo.x, hi.y - lo.y), std.f64.max(hi.z - lo.z, 1.0e-9))
+    let keys: Vec<(u64, u64)> = Vec.with_capacity(faces.len())
+    for i in 0..faces.len() {
+        let c = centres[i]
+        keys.push((spread_bits(step(c.x - lo.x, size)) | (spread_bits(step(c.y - lo.y, size)) << 1) | (spread_bits(step(c.z - lo.z, size)) << 2), i))
+    }
+    keys.sort()
+    [faces[k.1].clone() for k in keys]
+}
+
+/// Where `v` is from 0 to `size`, in 65,536 steps.
+priv fn step(v: f64, size: f64) -> u64 { std.f64.clamp(v / size * 65_535.0, 0.0, 65_535.0).to_u64() }
+
+/// The 16 low bits of `v`, two zeros between each.
+priv fn spread_bits(v: u64) -> u64 {
+    let out: u64 = 0
+    for b in 0..16u64 { out = out | (((v >> b) & 1) << (3 * b)) }
+    out
+}
+
+/// The middle of a face's corners.
+priv fn centre(f: Face) -> solid.Vec3 {
+    let sum = solid.vec3(0.0, 0.0, 0.0)
+    for p in f.points { sum = sum.plus(p) }
+    sum.times(1.0 / f.points.len().to_f64())
+}
+
+priv fn box_of(f: Face) -> (solid.Vec3, solid.Vec3) {
+    let (lo, hi) = (f.points[0], f.points[0])
+    for p in f.points {
+        lo = solid.vec3(std.f64.min(lo.x, p.x), std.f64.min(lo.y, p.y), std.f64.min(lo.z, p.z))
+        hi = solid.vec3(std.f64.max(hi.x, p.x), std.f64.max(hi.y, p.y), std.f64.max(hi.z, p.z))
+    }
+    (lo, hi)
+}
+
+/// How far points may be off what is worked out for them, beyond `solid.EPSILON`, for rounding.
+priv fn slack(a: solid.Vec3, b: solid.Vec3) -> f64 {
+    2.0 * solid.EPSILON + 1.0e-12 * (std.f64.abs(a.x) + std.f64.abs(a.y) + std.f64.abs(a.z) + std.f64.abs(b.x) + std.f64.abs(b.y) + std.f64.abs(b.z))
+}
+
+/// Whether all of the box from `lo` to `hi` is surely behind `plane`, more than `solid.EPSILON`.
+priv fn box_behind(plane: Plane, lo: solid.Vec3, hi: solid.Vec3) -> bool {
+    let (c, h) = (lo.plus(hi).times(0.5), hi.minus(lo).times(0.5))
+    let n = plane.normal
+    above(plane, c) + std.f64.abs(n.x) * h.x + std.f64.abs(n.y) * h.y + std.f64.abs(n.z) * h.z < -slack(c, h) - 1.0e-12 * std.f64.abs(plane.offset)
+}
+
+/// Whether all of the box from `lo` to `hi` is surely behind every plane that `b` bounds.
+priv fn all_behind(b: Bound, lo: solid.Vec3, hi: solid.Vec3) -> bool {
+    let (c, h) = (lo.plus(hi).times(0.5), hi.minus(lo).times(0.5))
+    let d = c.minus(b.at)
+    let n = b.normal
+    let most = n.dot(d) + std.f64.abs(n.x) * h.x + std.f64.abs(n.y) * h.y + std.f64.abs(n.z) * h.z + b.spread * (d.length() + h.length()) + b.most
+    most < -slack(c, h) - slack(b.at, d)
+}
+
+/// Adds the boxes of the faces from `lo` to `hi`, as a tree like a chain's bounds.
+priv fn boxes_over(own: [(solid.Vec3, solid.Vec3)], lo: u64, hi: u64, mut boxes: Vec<(solid.Vec3, solid.Vec3)>, mut right: Vec<u64>) {
+    if lo >= hi { return }
+    let (blo, bhi) = own[lo]
+    for i in lo..hi {
+        let (l, h) = own[i]
+        blo = solid.vec3(std.f64.min(blo.x, l.x), std.f64.min(blo.y, l.y), std.f64.min(blo.z, l.z))
+        bhi = solid.vec3(std.f64.max(bhi.x, h.x), std.f64.max(bhi.y, h.y), std.f64.max(bhi.z, h.z))
+    }
+    let k = boxes.len()
+    boxes.push((blo, bhi))
+    right.push(0)
+    if hi - lo <= LEAF { return }
+    let mid = (lo + hi) / 2
+    boxes_over(own, lo, mid, mut boxes, mut right)
+    right[k] = boxes.len()
+    boxes_over(own, mid, hi, mut boxes, mut right)
+}
+
+/// Adds, in order, the faces in node `k` from `lo` to `hi` whose boxes aren't all behind `plane`.
+/// Returns how many nodes it looked at.
+priv fn faces_near(boxes: [(solid.Vec3, solid.Vec3)], right: [u64], own: [(solid.Vec3, solid.Vec3)], plane: Plane, k: u64, lo: u64, hi: u64, mut out: Vec<u64>) -> u64 {
+    if lo >= hi { return 0 }
+    let (blo, bhi) = boxes[k]
+    if box_behind(plane, blo, bhi) { return 1 }
+    if hi - lo <= LEAF {
+        for i in lo..hi {
+            let (l, h) = own[i]
+            if !box_behind(plane, l, h) { out.push(i) }
+        }
+        return 1 + hi - lo
+    }
+    let mid = (lo + hi) / 2
+    1 + faces_near(boxes, right, own, plane, k + 1, lo, mid, mut out) + faces_near(boxes, right, own, plane, right[k], mid, hi, mut out)
+}
+
+/// Adds the bounds of the planes `spatial` has from `lo` to `hi`, and of their halves.
+priv fn bounds_over(planes: [Plane], anchors: [solid.Vec3], spatial: [u64], lo: u64, hi: u64, mut out: Vec<Bound>, mut right: Vec<u64>) {
+    if lo >= hi { return }
+    let (at, normal) = (solid.vec3(0.0, 0.0, 0.0), solid.vec3(0.0, 0.0, 0.0))
+    for i in lo..hi {
+        at = at.plus(anchors[spatial[i]])
+        normal = normal.plus(planes[spatial[i]].normal)
+    }
+    let count = (hi - lo).to_f64()
+    let (at, normal) = (at.times(1.0 / count), normal.times(1.0 / count))
+    let (spread, most): (f64, f64) = (0.0, -std.f64.MAX)
+    for i in lo..hi {
+        spread = std.f64.max(spread, planes[spatial[i]].normal.minus(normal).length())
+        most = std.f64.max(most, above(planes[spatial[i]], at))
+    }
+    let k = out.len()
+    out.push(Bound { at, normal, spread, most })
+    right.push(0)
+    if hi - lo <= LEAF { return }
+    let mid = (lo + hi) / 2
+    bounds_over(planes, anchors, spatial, lo, mid, mut out, mut right)
+    right[k] = out.len()
+    bounds_over(planes, anchors, spatial, mid, hi, mut out, mut right)
+}
+
+/// Adds the planes of `c` in node `k`, from `lo` to `hi` of `spatial`, that not all of the box from
+/// `blo` to `bhi` is behind. Returns how many nodes it looked at.
+priv fn planes_near(c: Chain, k: u64, lo: u64, hi: u64, blo: solid.Vec3, bhi: solid.Vec3, mut out: Vec<u64>) -> u64 {
+    if lo >= hi { return 0 }
+    if all_behind(c.bounds[k], blo, bhi) { return 1 }
+    if hi - lo <= LEAF {
+        for i in lo..hi { if !box_behind(c.planes[c.spatial[i]], blo, bhi) { out.push(c.spatial[i]) } }
+        return 1 + hi - lo
+    }
+    let mid = (lo + hi) / 2
+    1 + planes_near(c, k + 1, lo, mid, blo, bhi, mut out) + planes_near(c, c.right[k], mid, hi, blo, bhi, mut out)
 }
 
 /// Where a face is beside a plane: 0 on it, 1 in front, 2 behind, 3 on both sides.
@@ -95,47 +317,56 @@ priv fn sides_of(f: Face, plane: Plane) -> u8 {
 }
 
 /// The parts of `f` outside the partitioned solid, or inside it. `f` whole when all of it is.
-/// A part that is on one side of a plane goes on as it is, without a copy: the partition of a
-/// convex solid is as deep as it has faces.
-priv fn parts_of(f: Face, nodes: [Node], inside: bool, on_plane: OnPlane) -> Vec<Face> {
+/// A part goes along a chain only by the planes it isn't all behind.
+priv fn parts_of(f: Face, chains: [Chain], inside: bool, on_plane: OnPlane, mut work: flat.Work) -> Vec<Face> fails { flat.TooLarge } {
     let kept: Vec<Face> = []
     let lost = false
     let todo: Vec<(Face, u64)> = [(f.clone(), 0)]
+    let near: Vec<u64> = []
     while todo.len() > 0 {
-        let .Ok((face, start)) = try todo.pop() else { break }
-        let at = start
-        // Down the partition while the face is on one side, to a leaf or a split.
-        let ends = loop {
-            let node = nodes[at]
-            let side = sides_of(face, node.plane)
-            if side == 3 { break Option<(bool, u64)>.None }
+        let .Ok((first, c)) = try todo.pop() else { break }
+        let (blo, bhi) = box_of(first)
+        near.clear()
+        let looked = planes_near(chains[c], 0, 0, chains[c].planes.len(), blo, bhi, mut near)
+        spend(mut work, looked + near.len())?
+        near.sort()
+        let face = first
+        let at: u64 = 0
+        loop {
+            // Behind every plane of the chain: inside.
+            if at == near.len() {
+                if inside { kept.push(face) } else { lost = true }
+                break
+            }
+            let i = near[at]
+            at += 1
+            let plane = chains[c].planes[i]
+            let side = sides_of(face, plane)
             let goes_front = if side == 0 {
-                if face.plane.normal.dot(node.plane.normal) > 0.0 { on_plane.same_goes_front } else { on_plane.opposite_goes_front }
+                if face.plane.normal.dot(plane.normal) > 0.0 { on_plane.same_goes_front } else { on_plane.opposite_goes_front }
             } else { side == 1 }
-            let next = if goes_front { node.front } else { node.back }
-            let .Some(n) = next else { break Option<(bool, u64)>.Some((goes_front, at)) }
-            at = n
-        }
-        if ends is .Some((goes_front, _)) {
-            if goes_front != inside { kept.push(face) } else { lost = true }
-            continue
-        }
-        let node = nodes[at]
-        let parts = split(face, node.plane)
-        if parts.front is .Some(p) {
-            if node.front is .Some(n) { todo.push((p.clone(), n)) } else if !inside { kept.push(p.clone()) } else { lost = true }
-        }
-        if parts.back is .Some(p) {
-            if node.back is .Some(n) { todo.push((p.clone(), n)) } else if inside { kept.push(p.clone()) } else { lost = true }
+            if side == 2 || (side == 0 && !goes_front) { continue }
+            if side != 3 {
+                if chains[c].fronts[i] is .Some(n) { todo.push((face, n)) } else if !inside { kept.push(face) } else { lost = true }
+                break
+            }
+            spend(mut work, 2 * FACE)?
+            let parts = split(face, plane)
+            if parts.front is .Some(p) {
+                if chains[c].fronts[i] is .Some(n) { todo.push((p.clone(), n)) } else if !inside { kept.push(p.clone()) } else { lost = true }
+            }
+            let .Some(back) = parts.back else { break }
+            face = back.clone()
         }
     }
     if lost { kept } else { [f.clone()] }
 }
 
 /// The parts of `a`'s faces that are outside (or inside) `b`.
-priv fn kept_faces(a: solid.Solid, b: solid.Solid, inside: bool, on_plane: OnPlane) -> Vec<Face> {
+priv fn kept_faces(a: solid.Solid, b: solid.Solid, inside: bool, on_plane: OnPlane, mut work: flat.Work) -> Vec<Face> fails { flat.TooLarge } {
     if b.is_empty() { return if inside { [] } else { a.faces.clone() } }
-    let nodes = partition(b.faces)
+    spend(mut work, a.faces.len() * FACE)?
+    let nodes = partition(b.faces, mut work)?
     let (lo, hi) = bounds_of(b.faces)
     let out: Vec<Face> = []
     for f in a.faces {
@@ -147,7 +378,7 @@ priv fn kept_faces(a: solid.Solid, b: solid.Solid, inside: bool, on_plane: OnPla
             if !inside { out.push(f.clone()) }
             continue
         }
-        for part in move parts_of(f, nodes, inside, on_plane) { out.push(part) }
+        for part in move parts_of(f, nodes, inside, on_plane, mut work)? { out.push(part) }
     }
     out
 }
@@ -161,40 +392,66 @@ priv fn apart(a: solid.Solid, b: solid.Solid) -> bool {
 }
 
 /// Both solids as one.
+///
+/// Each boolean that doesn't take a `flat.Work` may do `flat.WORK`, and traps past it: solids
+/// with many faces close together can need a great deal. The ones that end in `_within` fail
+/// instead, and take what they did from `work`.
 pub fn solid.Solid.union(a: solid.Solid, b: solid.Solid) -> solid.Solid {
+    let work = flat.Work { left: flat.WORK }
+    a.union_within(b, mut work) ?? too_large()
+}
+
+pub fn solid.Solid.union_within(a: solid.Solid, b: solid.Solid, mut work: flat.Work) -> solid.Solid fails { flat.TooLarge } {
     if apart(a, b) {
+        spend(mut work, (a.faces.len() + b.faces.len()) * FACE)?
         let faces = a.faces.clone()
         for f in b.faces { faces.push(f.clone()) }
         return solid.Solid { faces }
     }
     // Where both have the same face, `a`'s stays; where they touch, neither does.
-    let faces = kept_faces(a, b, false, OnPlane { same_goes_front: true, opposite_goes_front: false })
-    for f in move kept_faces(b, a, false, OnPlane { same_goes_front: false, opposite_goes_front: false }) { faces.push(f) }
+    let faces = kept_faces(a, b, false, OnPlane { same_goes_front: true, opposite_goes_front: false }, mut work)?
+    for f in move kept_faces(b, a, false, OnPlane { same_goes_front: false, opposite_goes_front: false }, mut work)? { faces.push(f) }
     solid.Solid { faces }
 }
 
 /// `a` with `b` cut out of it. Let `b` stick out a little where it opens a surface.
 pub fn solid.Solid.subtract(a: solid.Solid, b: solid.Solid) -> solid.Solid {
-    let faces = kept_faces(a, b, false, OnPlane { same_goes_front: false, opposite_goes_front: true })
-    for f in kept_faces(b, a, true, OnPlane { same_goes_front: true, opposite_goes_front: true }) { faces.push(flipped_face(f)) }
+    let work = flat.Work { left: flat.WORK }
+    a.subtract_within(b, mut work) ?? too_large()
+}
+
+pub fn solid.Solid.subtract_within(a: solid.Solid, b: solid.Solid, mut work: flat.Work) -> solid.Solid fails { flat.TooLarge } {
+    let faces = kept_faces(a, b, false, OnPlane { same_goes_front: false, opposite_goes_front: true }, mut work)?
+    for f in kept_faces(b, a, true, OnPlane { same_goes_front: true, opposite_goes_front: true }, mut work)? { faces.push(flipped_face(f)) }
     solid.Solid { faces }
 }
 
 /// Only what is in both solids.
 pub fn solid.Solid.intersect(a: solid.Solid, b: solid.Solid) -> solid.Solid {
-    let faces = kept_faces(a, b, true, OnPlane { same_goes_front: false, opposite_goes_front: true })
-    for f in move kept_faces(b, a, true, OnPlane { same_goes_front: true, opposite_goes_front: true }) { faces.push(f) }
+    let work = flat.Work { left: flat.WORK }
+    a.intersect_within(b, mut work) ?? too_large()
+}
+
+pub fn solid.Solid.intersect_within(a: solid.Solid, b: solid.Solid, mut work: flat.Work) -> solid.Solid fails { flat.TooLarge } {
+    let faces = kept_faces(a, b, true, OnPlane { same_goes_front: false, opposite_goes_front: true }, mut work)?
+    for f in move kept_faces(b, a, true, OnPlane { same_goes_front: true, opposite_goes_front: true }, mut work)? { faces.push(f) }
     solid.Solid { faces }
 }
 
 /// All of `parts` as one solid. Neighbours in the list are joined first, then neighbours of
 /// those, and so on: each step has half as many parts, and no step makes all the cuts again.
+/// All of it may do `flat.WORK`, and traps past it.
 pub fn solid.union_all(parts: [solid.Solid]) -> solid.Solid {
+    let work = flat.Work { left: flat.WORK }
+    solid.union_all_within(parts, mut work) ?? too_large()
+}
+
+pub fn solid.union_all_within(parts: [solid.Solid], mut work: flat.Work) -> solid.Solid fails { flat.TooLarge } {
     if parts.is_empty() { return solid.empty() }
     let now = parts.to_vec()
     while now.len() > 1 {
         let next: Vec<solid.Solid> = Vec.with_capacity(now.len() / 2 + 1)
-        for i in 0..(now.len() + 1) / 2 { next.push(if 2 * i + 1 < now.len() { now[2 * i].union(now[2 * i + 1]) } else { now[2 * i].clone() }) }
+        for i in 0..(now.len() + 1) / 2 { next.push(if 2 * i + 1 < now.len() { now[2 * i].union_within(now[2 * i + 1], mut work)? } else { now[2 * i].clone() }) }
         now = next
     }
     now[0].clone()

@@ -150,6 +150,26 @@ test "many solids that overlap are joined in time" {
     assert apart.closed && near(apart.volume, 1_000.0 * seen(solid.cylinder(1.0, 1.0)).volume, 0.01)
 }
 
+@timeout(ms: 20000)
+test "many solids that overlap closely are joined in time, and booleans have a budget of work" {
+    let balls = [solid.sphere(10.0).translate(i.to_f64() * 0.01, i.to_f64() * 0.005, 0.0) for i in 0..6u64]
+    let plenty = flat.Work { left: flat.WORK }
+    let joined = seen(solid.union_all_within(balls, mut plenty) ?? solid.empty())
+    assert joined.closed && near(joined.size.x, 20.05, 0.01) && joined.volume > seen(balls[0]).volume
+    let little = flat.Work { left: 1_000_000 }
+    assert (try solid.union_all_within(balls, mut little)).is_err() && little.left == 0
+    let (a, b) = (balls[0].clone(), balls[1].clone())
+    for budget in [1_000u64, 100_000] {
+        let w = flat.Work { left: budget }
+        assert (try a.subtract_within(b, mut w)).is_err()
+        let v = flat.Work { left: budget }
+        assert (try a.intersect_within(b, mut v)).is_err()
+    }
+    let w = flat.Work { left: flat.WORK }
+    let cut = seen(a.subtract_within(b, mut w) ?? solid.empty())
+    assert cut.closed && cut.volume > 0.0 && cut.volume < 20.0
+}
+
 @timeout(ms: 8000)
 test "angles that aren't numbers don't turn, and corners that aren't numbers are left out" {
     let p = solid.prism(10_000, 10.0, 10.0)

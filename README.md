@@ -37,7 +37,8 @@ and counts out of range are clamped, so a model never traps on a number.
 Operations on `flat` regions each do a bounded amount of work, `flat.WORK`, and trap past it.
 A program that takes shapes from anyone can use the ones that end in `_within`, such as
 `flat.resolve_within` and `Region.offset_within`: they take a `flat.Work` that a whole job
-shares, and fail with `flat.TooLarge` when it runs out.
+shares, and fail with `flat.TooLarge` when it runs out. Booleans of solids are bounded the same
+way: `union`, `subtract`, `intersect` and `solid.union_all` have `_within` versions.
 
 To turn a part into G-code, see [bloodletter](https://github.com/jamesward/bloodletter).
 
