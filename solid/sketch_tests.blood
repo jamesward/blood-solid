@@ -138,3 +138,50 @@ test "sizes that are huge or infinite don't trap" {
     let _ = solid.block(1.0, 1.0, 1.0).translate(1.0e15, 0.0, 0.0).triangles()
     let _ = solid.block(far, 1.0, 1.0).triangles()
 }
+
+@timeout(ms: 8000)
+test "long text is written in time, and only so much of it" {
+    let line = plate(solid.text("o".repeat(100), 8.0))
+    assert line.closed && line.size.x > 100.0 * 4.0
+    let blank = " ".repeat(solid.TEXT)
+    blank.push("o")
+    assert solid.text(blank, 8.0).is_empty()
+    assert solid.text("H", 0.0).is_empty() && solid.text("H", std.f64.NAN).is_empty()
+}
+
+@timeout(ms: 8000)
+test "a stroke that runs back over itself, and an outline that crosses itself everywhere, are done in time" {
+    let zigzag = [((i % 2).to_f64() * 10.0, i.to_f64() * 0.05) for i in 0..1_600u64]
+    let z = plate(solid.stroke(zigzag, 1.0))
+    assert z.closed && near(z.size.y, 80.95, 0.01)
+    let star: Vec<(f64, f64)> = []
+    for i in 0..201u64 {
+        let (s, c) = std.f64.sin_cos(2.0 * std.f64.PI * ((i * 100) % 201).to_f64() / 201.0)
+        star.push((100.0 * c, 100.0 * s))
+    }
+    assert plate(solid.polygon(star)).closed
+}
+
+test "twisting a huge sketch makes no more faces than it may" {
+    assert solid.rect(1.0e5, 1.0e5).twist(1.0, 360.0, 1.0).faces.len() <= solid.FACES
+    assert solid.circle(10.0).form(1.0, 1_000_000) { t => (1.0, t) }.faces.len() <= solid.FACES
+}
+
+test "sizes, counts and shapes that make no sense make nothing, or as near as makes sense" {
+    let nan = std.f64.NAN
+    for s in [solid.rect(-1.0, 2.0), solid.circle(0.0), solid.polygon([(0.0, 0.0), (1.0, 1.0)]), solid.stroke([(0.0, 0.0)], 1.0), solid.gear(20, -1.0), solid.ring_gear(30, 1.0, nan), solid.rect(2.0, 2.0).scale(0.0, 1.0), solid.rect(2.0, 2.0).row(0, 1.0, 0.0)] { assert s.is_empty() }
+    for s in [solid.block(nan, 1.0, 1.0), solid.cylinder(-1.0, 1.0), solid.sphere(0.0), solid.torus(1.0, 2.0), solid.cone(0.0, 0.0, 1.0), solid.extrude([(0.0, 0.0), (1.0, 0.0)], 1.0), solid.revolve([(1.0, 0.0), (2.0, 0.0)]), solid.thread(8.0, 0.0, 10.0), solid.knurl(5.0, 10.0, 24, 6.0), solid.rect(2.0, 2.0).extrude(-1.0), solid.block(1.0, 1.0, 1.0).scale(1.0, -1.0, 1.0), solid.block(1.0, 1.0, 1.0).around(0)] { assert s.is_empty() }
+    // Radii and cuts too large for the box are as large as fit.
+    assert seen(solid.rounded_block(10.0, 10.0, 2.0, 50.0)).closed && seen(solid.pebble(10.0, 10.0, 10.0, 50.0)).closed
+    assert seen(solid.chamfered_block(10.0, 10.0, 10.0, 50.0)).closed && seen(solid.chamfered_cylinder(5.0, 10.0, 50.0)).closed
+    assert near(seen(solid.rounded_block(10.0, 10.0, 2.0, -1.0)).volume, 200.0, 0.0001)
+    assert seen(solid.prism(1, 5.0, 1.0)).closed && plate(solid.gear(2, 1.0)).closed
+    // A profile on both sides of the axis: what is left of it doesn't count.
+    let rod = seen(solid.revolve([(-5.0, 0.0), (5.0, 0.0), (5.0, 10.0), (-5.0, 10.0)]))
+    assert rod.closed && near(rod.volume, std.f64.PI * 250.0, 12.0)
+    // A size of 0 or less, or one that isn't a number, is a speck.
+    let cone = seen(solid.rect(10.0, 10.0).form(10.0, 10) { t => (1.0 - t, 0.0) })
+    assert cone.closed && near(cone.volume, 1000.0 / 3.0, 5.0)
+    assert seen(solid.rect(10.0, 10.0).form(10.0, 4) { t => (if t > 0.5 { nan } else { -1.0 }, 0.0) }).closed
+    assert seen(solid.rect(10.0, 10.0).vessel(10.0, 4, 1.0, 1.0) { t => (1.0 - t, 0.0) }).closed
+}

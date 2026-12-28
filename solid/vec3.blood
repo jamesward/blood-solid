@@ -46,7 +46,8 @@ priv fn plane_of(points: [solid.Vec3]) -> Option<Plane> {
         sum = sum.plus(a)
     }
     let size = n.length()
-    if points.len() < 3 || size < 0.000000001 { return .None }
+    // A face with a corner that isn't a number, or is infinitely far, is left out.
+    if points.len() < 3 || !(size >= 0.000000001) || !std.f64.is_finite(size) || !std.f64.is_finite(sum.x + sum.y + sum.z) { return .None }
     let normal = n.times(1.0 / size)
     .Some(Plane { normal, offset: normal.dot(sum) / points.len().to_f64() })
 }

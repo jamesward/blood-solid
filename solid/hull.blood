@@ -67,9 +67,15 @@ priv fn first_sides(points: [solid.Vec3]) -> Option<Vec<Side>> {
     .Some(out)
 }
 
-/// A box with every edge cut at 45 degrees by `cut`, which prints without supports.
-pub fn solid.chamfered_block(width: f64, depth: f64, height: f64, cut: f64) -> solid.Solid
-    requires cut > 0.0 && cut * 2.0 < width && cut * 2.0 < depth && cut * 2.0 < height {
+/// A box with every edge cut at 45 degrees by `cut`, which prints without supports. The cut is
+/// at most a little under half of each size; one that isn't above 0 cuts nothing.
+pub fn solid.chamfered_block(width: f64, depth: f64, height: f64, cut: f64) -> solid.Solid {
+    if !(width > 0.0 && depth > 0.0 && height > 0.0) { return solid.empty() }
+    if !(cut > 0.0) { return solid.block(width, depth, height) }
+    chamfered(width, depth, height, std.f64.min(cut, std.f64.min(width, std.f64.min(depth, height)) * 0.4999))
+}
+
+priv fn chamfered(width: f64, depth: f64, height: f64, cut: f64) -> solid.Solid {
     let c = cut * 2.0
     solid.hull([
         solid.block(width - c, depth - c, height),
@@ -78,9 +84,15 @@ pub fn solid.chamfered_block(width: f64, depth: f64, height: f64, cut: f64) -> s
     ])
 }
 
-/// A box with every edge and corner rounded.
-pub fn solid.pebble(width: f64, depth: f64, height: f64, radius: f64) -> solid.Solid
-    requires radius > 0.0 && radius * 2.0 <= width && radius * 2.0 <= depth && radius * 2.0 <= height {
+/// A box with every edge and corner rounded, by at most half of each size. A radius that isn't
+/// above 0 rounds nothing.
+pub fn solid.pebble(width: f64, depth: f64, height: f64, radius: f64) -> solid.Solid {
+    if !(width > 0.0 && depth > 0.0 && height > 0.0) { return solid.empty() }
+    if !(radius > 0.0) { return solid.block(width, depth, height) }
+    pebbled(width, depth, height, std.f64.min(radius, std.f64.min(width, std.f64.min(depth, height)) / 2.0))
+}
+
+priv fn pebbled(width: f64, depth: f64, height: f64, radius: f64) -> solid.Solid {
     let ball = solid.sphere(radius)
     let (x, y) = (width / 2.0 - radius, depth / 2.0 - radius)
     let parts: Vec<solid.Solid> = []
@@ -88,8 +100,11 @@ pub fn solid.pebble(width: f64, depth: f64, height: f64, radius: f64) -> solid.S
     solid.hull(parts)
 }
 
-/// A cylinder whose two rims are cut at 45 degrees by `cut`.
-pub fn solid.chamfered_cylinder(radius: f64, height: f64, cut: f64) -> solid.Solid
-    requires cut > 0.0 && cut < radius && cut * 2.0 < height {
-    solid.revolve([(0.0, 0.0), (radius - cut, 0.0), (radius, cut), (radius, height - cut), (radius - cut, height), (0.0, height)])
+/// A cylinder whose two rims are cut at 45 degrees by `cut`, which is at most a little under the
+/// radius and half the height. One that isn't above 0 cuts nothing.
+pub fn solid.chamfered_cylinder(radius: f64, height: f64, cut: f64) -> solid.Solid {
+    if !(radius > 0.0 && height > 0.0) { return solid.empty() }
+    if !(cut > 0.0) { return solid.cylinder(radius, height) }
+    let c = std.f64.min(cut, std.f64.min(radius, height / 2.0) * 0.9999)
+    solid.revolve([(0.0, 0.0), (radius - c, 0.0), (radius, c), (radius, height - c), (radius - c, height), (0.0, height)])
 }

@@ -70,10 +70,13 @@ priv fn partition(faces: [Face]) -> Vec<Node> {
         }
         let front: Vec<Face> = []
         let back: Vec<Face> = []
-        for f in batch {
-            let parts = split(f, plane)
-            if parts.front is .Some(p) { front.push(p.clone()) }
-            if parts.back is .Some(p) { back.push(p.clone()) }
+        for f in move batch {
+            let side = sides_of(f, plane)
+            if side == 1 { front.push(f) } else if side == 2 { back.push(f) } else if side == 3 {
+                let parts = split(f, plane)
+                if parts.front is .Some(p) { front.push(p.clone()) }
+                if parts.back is .Some(p) { back.push(p.clone()) }
+            }
         }
         todo.push((front, .Some((at, true))))
         todo.push((back, .Some((at, false))))
@@ -81,22 +84,44 @@ priv fn partition(faces: [Face]) -> Vec<Node> {
     nodes
 }
 
+/// Where a face is beside a plane: 0 on it, 1 in front, 2 behind, 3 on both sides.
+priv fn sides_of(f: Face, plane: Plane) -> u8 {
+    let (front, back) = (false, false)
+    for p in f.points {
+        let d = above(plane, p)
+        if d > solid.EPSILON { front = true } else if d < -solid.EPSILON { back = true }
+    }
+    (if front { 1u8 } else { 0u8 }) + (if back { 2u8 } else { 0u8 })
+}
+
 /// The parts of `f` outside the partitioned solid, or inside it. `f` whole when all of it is.
+/// A part that is on one side of a plane goes on as it is, without a copy: the partition of a
+/// convex solid is as deep as it has faces.
 priv fn parts_of(f: Face, nodes: [Node], inside: bool, on_plane: OnPlane) -> Vec<Face> {
     let kept: Vec<Face> = []
     let lost = false
     let todo: Vec<(Face, u64)> = [(f.clone(), 0)]
     while todo.len() > 0 {
-        let .Ok((face, at)) = try todo.pop() else { break }
-        let node = nodes[at]
-        let parts = split(face, node.plane)
-        if parts.front.is_none() && parts.back.is_none() {
-            let same = face.plane.normal.dot(node.plane.normal) > 0.0
-            let goes_front = if same { on_plane.same_goes_front } else { on_plane.opposite_goes_front }
+        let .Ok((face, start)) = try todo.pop() else { break }
+        let at = start
+        // Down the partition while the face is on one side, to a leaf or a split.
+        let ends = loop {
+            let node = nodes[at]
+            let side = sides_of(face, node.plane)
+            if side == 3 { break Option<(bool, u64)>.None }
+            let goes_front = if side == 0 {
+                if face.plane.normal.dot(node.plane.normal) > 0.0 { on_plane.same_goes_front } else { on_plane.opposite_goes_front }
+            } else { side == 1 }
             let next = if goes_front { node.front } else { node.back }
-            if next is .Some(n) { todo.push((face, n)) } else if goes_front != inside { kept.push(face) } else { lost = true }
+            let .Some(n) = next else { break Option<(bool, u64)>.Some((goes_front, at)) }
+            at = n
+        }
+        if ends is .Some((goes_front, _)) {
+            if goes_front != inside { kept.push(face) } else { lost = true }
             continue
         }
+        let node = nodes[at]
+        let parts = split(face, node.plane)
         if parts.front is .Some(p) {
             if node.front is .Some(n) { todo.push((p.clone(), n)) } else if !inside { kept.push(p.clone()) } else { lost = true }
         }
@@ -127,8 +152,21 @@ priv fn kept_faces(a: solid.Solid, b: solid.Solid, inside: bool, on_plane: OnPla
     out
 }
 
+/// Whether the boxes of `a` and `b` are apart, so that neither cuts the other.
+priv fn apart(a: solid.Solid, b: solid.Solid) -> bool {
+    if a.is_empty() || b.is_empty() { return true }
+    let ((alo, ahi), (blo, bhi)) = (bounds_of(a.faces), bounds_of(b.faces))
+    let e = solid.EPSILON * 2.0
+    alo.x > bhi.x + e || alo.y > bhi.y + e || alo.z > bhi.z + e || ahi.x < blo.x - e || ahi.y < blo.y - e || ahi.z < blo.z - e
+}
+
 /// Both solids as one.
 pub fn solid.Solid.union(a: solid.Solid, b: solid.Solid) -> solid.Solid {
+    if apart(a, b) {
+        let faces = a.faces.clone()
+        for f in b.faces { faces.push(f.clone()) }
+        return solid.Solid { faces }
+    }
     // Where both have the same face, `a`'s stays; where they touch, neither does.
     let faces = kept_faces(a, b, false, OnPlane { same_goes_front: true, opposite_goes_front: false })
     for f in move kept_faces(b, a, false, OnPlane { same_goes_front: false, opposite_goes_front: false }) { faces.push(f) }
@@ -149,9 +187,15 @@ pub fn solid.Solid.intersect(a: solid.Solid, b: solid.Solid) -> solid.Solid {
     solid.Solid { faces }
 }
 
-/// All of `parts` as one solid.
+/// All of `parts` as one solid. Neighbours in the list are joined first, then neighbours of
+/// those, and so on: each step has half as many parts, and no step makes all the cuts again.
 pub fn solid.union_all(parts: [solid.Solid]) -> solid.Solid {
-    let out = solid.empty()
-    for p in parts { out = out.union(p) }
-    out
+    if parts.is_empty() { return solid.empty() }
+    let now = parts.to_vec()
+    while now.len() > 1 {
+        let next: Vec<solid.Solid> = Vec.with_capacity(now.len() / 2 + 1)
+        for i in 0..(now.len() + 1) / 2 { next.push(if 2 * i + 1 < now.len() { now[2 * i].union(now[2 * i + 1]) } else { now[2 * i].clone() }) }
+        now = next
+    }
+    now[0].clone()
 }

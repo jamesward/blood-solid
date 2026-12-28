@@ -160,10 +160,11 @@ priv fn finite(p: stl.Point) -> bool {
 }
 
 /// The model part. Triangles that have shrunk to a line, or have a corner that isn't a number, are
-/// left out, as the format demands. Only the first 256 characters of `name` are written.
+/// left out, as the format demands. Only the first 256 characters of `name` are written. With no
+/// triangle left there is no object either, since the format has none without triangles.
 pub fn threemf.model_xml(triangles: [stl.Triangle], name: str) -> str {
     let solid = [t for t in triangles if finite(t.a) && finite(t.b) && finite(t.c) && t.a != t.b && t.b != t.c && t.c != t.a]
-    let parts = objects(solid)
+    let parts: Vec<Vec<u64>> = if solid.is_empty() { [] } else { objects(solid) }
     let title = escaped(name)
     let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n<metadata name=\"Title\">${title}</metadata>\n<metadata name=\"Application\">blood-cad</metadata>\n<resources>"
     for i in 0..parts.len() {

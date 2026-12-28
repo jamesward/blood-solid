@@ -140,3 +140,148 @@ test "outlines with no points are passed over" {
     assert square.subtract(empty) == square
     assert empty.simplified(1).is_empty()
 }
+
+/// A comb of `n` teeth, each 0.5 mm wide and 9 mm long, standing on a bar 1 mm high.
+priv fn comb(n: i64) -> Vec<flat.Pt> {
+    let out: Vec<flat.Pt> = [flat.pt(0, 0), flat.pt(n * 1_000, 0), flat.pt(n * 1_000, 1_000)]
+    for k in 0..n {
+        let x = (n - 1 - k) * 1_000
+        for p in [flat.pt(x + 500, 1_000), flat.pt(x + 500, 10_000), flat.pt(x, 10_000), flat.pt(x, 1_000)] { out.push(p) }
+    }
+    out
+}
+
+@timeout(ms: 8000)
+test "long pieces side by side are resolved in time" {
+    let r = tangle([comb(8_000)])
+    assert r.loops.len() == 1 && r.area() == 8_000.0 + 8_000.0 * 4.5
+}
+
+@timeout(ms: 8000)
+test "a lattice of crossing walls and an outline that crosses itself everywhere are resolved in time" {
+    let loops: Vec<Vec<flat.Pt>> = []
+    for k in 0i64..200 {
+        loops.push([flat.pt(k * 2_000, 0), flat.pt(k * 2_000 + 400, 0), flat.pt(k * 2_000 + 400, 400_000), flat.pt(k * 2_000, 400_000)])
+        loops.push([flat.pt(0, k * 2_000), flat.pt(400_000, k * 2_000), flat.pt(400_000, k * 2_000 + 400), flat.pt(0, k * 2_000 + 400)])
+    }
+    let lattice = tangle(move loops)
+    // 200 x 200 bars less their crossings, and the holes between them.
+    assert lattice.loops.len() == 1 + 199 * 199
+    assert lattice.area() == 2.0 * 200.0 * 400.0 * 0.4 - 200.0 * 200.0 * 0.16
+    let star: Vec<flat.Pt> = []
+    for i in 0..201u64 {
+        let (s, c) = std.f64.sin_cos(2.0 * std.f64.PI * ((i * 100) % 201).to_f64() / 201.0)
+        star.push(flat.pt(std.f64.round(c * 100_000.0).to_i64(), std.f64.round(s * 100_000.0).to_i64()))
+    }
+    let r = tangle([star])
+    assert r.loops.len() == 1 && r.area() > 10_000.0 && r.area() < std.f64.PI * 10_000.0
+}
+
+test "random tangles of long pieces: every point is where the count of the outlines puts it" {
+    let d = Dice { state: 9_876 }
+    for _ in 0..20 {
+        let loops: Vec<Vec<flat.Pt>> = []
+        // Many short pieces and a few that reach across, so that cells have both.
+        for _ in 0..30 {
+            let (x, y) = (roll(mut d, 100_000), roll(mut d, 100_000))
+            loops.push([flat.pt(x, y), flat.pt(x + roll(mut d, 2_000) + 1, y + roll(mut d, 300)), flat.pt(x + roll(mut d, 300), y + roll(mut d, 2_000) + 1)])
+        }
+        for _ in 0..3 { loops.push([flat.pt(roll(mut d, 100_000), roll(mut d, 100_000)) for _ in 0..5]) }
+        let raw = flat.Region { loops: loops.clone() }
+        let r = tangle(move loops)
+        for _ in 0..300 {
+            let p = flat.pt(roll(mut d, 100_000), roll(mut d, 100_000))
+            if flat.distance(raw, p) > 3.0 { assert r.contains(p) == raw.contains(p) }
+        }
+        assert std.f64.abs(tangle(r.loops.clone()).area() - r.area()) < 0.0001
+    }
+}
+
+test "the work an operation may do is bounded, and with enough of it the result is the same" {
+    let edges: Vec<flat.Edge> = []
+    flat.Region { loops: [comb(200)] }.push_edges(mut edges, false)
+    let little = flat.Work { left: 10_000 }
+    let failed = try flat.resolve_within(edges.clone(), .Union, mut little)
+    assert failed.is_err() && little.left == 0
+    let plenty = flat.Work { left: flat.WORK }
+    assert (flat.resolve_within(edges.clone(), .Union, mut plenty) ?? flat.Region.none()) == flat.resolve(move edges, .Union)
+    assert plenty.left < flat.WORK
+    let r = tangle([comb(200)])
+    let some = flat.Work { left: 20_000 }
+    assert (try r.offset_within(-100, mut some)).is_err()
+    assert (try r.union_within(rect(0, 0, 5_000, 5_000), mut some)).is_err()
+}
+
+/// A ring between radii `outer` and `inner`, in millimetres, with `n` teeth of `tooth` on both
+/// sides: a very ragged outline.
+priv fn ragged(n: u64, outer: f64, inner: f64, tooth: f64) -> flat.Region {
+    let (o, i): (Vec<flat.Pt>, Vec<flat.Pt>) = ([], [])
+    for k in 0..n {
+        let (s, c) = std.f64.sin_cos(2.0 * std.f64.PI * k.to_f64() / n.to_f64())
+        let (r, q) = if k % 2 == 0 { (outer, inner) } else { (outer - tooth, inner + tooth) }
+        o.push(flat.pt(std.f64.round(r * 1_000.0 * c).to_i64(), std.f64.round(r * 1_000.0 * s).to_i64()))
+        i.push(flat.pt(std.f64.round(q * 1_000.0 * c).to_i64(), std.f64.round(-q * 1_000.0 * s).to_i64()))
+    }
+    flat.Region { loops: [o, i] }
+}
+
+@timeout(ms: 20000)
+test "ragged outlines and many islands are moved far in time" {
+    assert ragged(2_500, 100.0, 96.0, 1.0).offset(-5_000).is_empty()
+    let posts: Vec<Vec<flat.Pt>> = []
+    for x in 0i64..30 { for y in 0i64..30 { posts.push(rect(x * 1_500, y * 1_500, x * 1_500 + 800, y * 1_500 + 800).loops[0].clone()) } }
+    let brim = flat.Region { loops: posts }.offset(5_000)
+    assert brim.loops.len() == 1 && std.f64.abs(brim.area() - (54.3 * 54.3 - (4.0 - std.f64.PI) * 25.0)) < 2.0
+}
+
+test "a ragged outline moved in a little at a time is as far in as it should be" {
+    let thin = ragged(3_000, 100.0, 90.0, 0.3).offset(-1_000)
+    // What's left is a plain ring, from 1 mm inside the dips of the teeth, give or take 0.04 mm.
+    assert thin.loops.len() == 2
+    assert std.f64.abs(thin.area() - std.f64.PI * (98.7 * 98.7 - 91.3 * 91.3)) < 25.0
+}
+
+test "random ragged shapes: a point is in the offset when it's near enough" {
+    let d = Dice { state: 4_321 }
+    let checked: u64 = 0
+    for _ in 0..4 {
+        // A star with many sharp points, close together.
+        let points: Vec<flat.Pt> = []
+        for k in 0..600u64 {
+            let (s, c) = std.f64.sin_cos(2.0 * std.f64.PI * k.to_f64() / 600.0)
+            let r = (if k % 2 == 0 { 20_000 } else { 16_000 + roll(mut d, 3_000) }).to_f64()
+            points.push(flat.pt(std.f64.round(r * c).to_i64(), std.f64.round(r * s).to_i64()))
+        }
+        let r = flat.Region { loops: [points] }
+        for by in [-3_000i64, 2_500] {
+            let moved_ = r.offset(by)
+            for _ in 0..300 {
+                let p = flat.pt(roll(mut d, 50_000) - 25_000, roll(mut d, 50_000) - 25_000)
+                let far = flat.distance(r, p)
+                let signed = if r.contains(p) { -far } else { far }
+                if std.f64.abs(signed - by.to_f64()) > 100.0 {
+                    assert moved_.contains(p) == (signed < by.to_f64())
+                    checked += 1
+                }
+            }
+        }
+    }
+    assert checked > 2_000
+}
+
+test "outlines with points far past `flat.FAR` don't overflow" {
+    let huge = flat.Region { loops: [[flat.pt(i64.MIN, i64.MIN), flat.pt(i64.MAX, i64.MIN), flat.pt(i64.MAX, i64.MAX), flat.pt(i64.MIN, i64.MAX)]] }
+    let side = 2.0 * flat.FAR.to_f64() / 1_000.0
+    assert huge.area() == side * side
+    assert huge.contains(flat.pt(0, 0)) && huge.contains(flat.pt(i64.MAX, 0)) == huge.contains(flat.pt(flat.FAR, 0))
+    assert flat.turn(flat.pt(i64.MIN, 0), flat.pt(i64.MAX, 0), flat.pt(0, i64.MAX)) > 0
+    assert huge.triangles().len() == 2
+    assert !huge.offset(-1_000).is_empty()
+    // A loop that winds around many times near `flat.FAR`, and then back all but once: the sum
+    // on the way doesn't fit, but the whole does.
+    let spiral: Vec<flat.Pt> = []
+    let corners = [flat.pt(flat.FAR, -flat.FAR), flat.pt(flat.FAR, flat.FAR), flat.pt(-flat.FAR, flat.FAR), flat.pt(-flat.FAR, -flat.FAR)]
+    for _ in 0..200 { for p in corners { spiral.push(p) } }
+    for _ in 0..199 { for i in 0..4u64 { spiral.push(corners[3 - i]) } }
+    assert flat.twice_area(spiral) == 8 * flat.FAR * flat.FAR
+}

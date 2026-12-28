@@ -14,9 +14,10 @@ priv fn thread_radius(outer: f64, pitch: f64, turns: f64) -> f64 {
 /// A rod with a right-handed thread all along: `diameter` is over the crests, so 8.0 with a
 /// `pitch` of 1.25 is M8. Both ends taper, so that it starts easily. For a nut, subtract one that
 /// is 0.4 wider and sticks out of both sides. Under 6 mm, print a plain hole and cut the thread
-/// with the screw.
-pub fn solid.thread(diameter: f64, pitch: f64, length: f64) -> solid.Solid
-    requires pitch > 0.0 && diameter > pitch * 2.0 && length > pitch && length / pitch <= 2_000.0 {
+/// with the screw. It's longer than the pitch and has at most 2,000 turns, or it's nothing; the
+/// diameter is more than twice the pitch.
+pub fn solid.thread(diameter: f64, pitch: f64, length: f64) -> solid.Solid {
+    if !(pitch > 0.0 && diameter > pitch * 2.0 && length > pitch && length / pitch <= 2_000.0) { return solid.empty() }
     let outer = diameter / 2.0
     let root = outer - 0.5413 * pitch
     let sides = std.num.clamp(solid.sides_for(outer), 24, 48)
@@ -48,13 +49,16 @@ pub fn solid.thread(diameter: f64, pitch: f64, length: f64) -> solid.Solid
 }
 
 /// A rod with a diamond knurl to grip: rows of little pyramids. `radius` is over their tips,
-/// `count` of them go around, and the grooves between them are `depth` deep.
-pub fn solid.knurl(radius: f64, height: f64, count: u64, depth: f64) -> solid.Solid
-    requires count >= 6 && count <= 1_000 && depth > 0.0 && depth < radius && height > 0.0 {
-    let sides = count * 2
-    // As high as wide, about, and a whole number of them.
-    let half = std.f64.PI * radius / count.to_f64()
-    let rows = std.f64.clamp(std.f64.round(height / half), 1.0, 2_000.0).to_u64()
+/// `count` of them go around, from 6 to 1,000, and the grooves between them are `depth` deep, less
+/// than the radius.
+pub fn solid.knurl(radius: f64, height: f64, count: u64, depth: f64) -> solid.Solid {
+    if !(depth > 0.0 && depth < radius && height > 0.0) { return solid.empty() }
+    let around = std.num.clamp(count, 6, 1_000)
+    let sides = around * 2
+    // As high as wide, about, and a whole number of them, with no more than `solid.FACES`.
+    let half = std.f64.PI * radius / around.to_f64()
+    let most = (solid.FACES / (2 * sides)).to_f64()
+    let rows = std.f64.clamp(std.f64.round(height / half), 1.0, std.f64.min(2_000.0, most)).to_u64()
     let at: Vec<Vec<solid.Vec3>> = []
     for j in 0..=rows {
         let ring: Vec<solid.Vec3> = []

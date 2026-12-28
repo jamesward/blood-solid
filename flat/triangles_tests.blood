@@ -27,3 +27,30 @@ test "random regions: the triangles have the region's area, and none lies outsid
         }
     }
 }
+
+@timeout(ms: 8000)
+test "a plate with thousands of holes is cut into triangles in time" {
+    let loops: Vec<Vec<flat.Pt>> = [[flat.pt(0, 0), flat.pt(401_000, 0), flat.pt(401_000, 401_000), flat.pt(0, 401_000)]]
+    for x in 0i64..80 {
+        for y in 0i64..80 {
+            let (a, b) = (x * 5_000 + 2_000, y * 5_000 + 2_000)
+            loops.push([flat.pt(a, b), flat.pt(a, b + 2_000), flat.pt(a + 2_000, b + 2_000), flat.pt(a + 2_000, b)])
+        }
+    }
+    let r = flat.Region { loops }
+    let t = r.triangles()
+    assert sum_of(t) == r.area() && t.len() <= 4 + 6_400 * 6
+}
+
+test "random holes, some touching: the triangles have the region's area" {
+    let d = Dice { state: 55 }
+    for _ in 0..20 {
+        let r = rect(0, 0, 60_000, 60_000)
+        for _ in 0..40 {
+            let (x, y) = (roll(mut d, 56_000) + 1_000, roll(mut d, 56_000) + 1_000)
+            r = r.subtract(rect(x, y, x + roll(mut d, 3_000) + 200, y + roll(mut d, 3_000) + 200))
+        }
+        let t = r.triangles()
+        assert std.f64.abs(sum_of(t) - r.area()) < 0.0001
+    }
+}

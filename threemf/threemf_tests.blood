@@ -87,3 +87,11 @@ test "parts that stay together are boxed in time" {
     }
     assert threemf.model_xml(strips, "Strips").count("<object ") == 1
 }
+
+test "with no triangle to write, there is no object" {
+    let xml = threemf.model_xml([], "Nothing")
+    assert !xml.contains("<object") && !xml.contains("<item") && xml.contains("<build>")
+    let lines = [stl.Triangle { a: p(0.0f32, 0.0f32, 0.0f32), b: p(0.0f32, 0.0f32, 0.0f32), c: p(1.0f32, 0.0f32, 0.0f32) }]
+    assert !threemf.model_xml(lines, "Line").contains("<object")
+    let _ = threemf.encode([], "Nothing")?
+}

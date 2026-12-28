@@ -16,10 +16,13 @@ pub fn flat.Region.none() -> flat.Region { flat.Region { loops: [] } }
 pub fn flat.Region.is_empty(r: flat.Region) -> bool { r.loops.is_empty() }
 
 /// Twice the area between a loop and the origin's rays: positive when it's counterclockwise.
+/// Points farther than `flat.FAR` count as moved in to it. The sum wraps, so that a loop which
+/// goes around many times can't trap, and is exact whenever the answer fits.
+@overflow(wrap)
 pub fn flat.twice_area(points: [flat.Pt]) -> i64 {
     let sum: i64 = 0
     for i in 0..points.len() {
-        let (a, b) = (points[i], points[(i + 1) % points.len()])
+        let (a, b) = (held(points[i]), held(points[(i + 1) % points.len()]))
         sum += a.x * b.y - a.y * b.x
     }
     sum
@@ -27,9 +30,9 @@ pub fn flat.twice_area(points: [flat.Pt]) -> i64 {
 
 /// In square millimetres.
 pub fn flat.Region.area(r: flat.Region) -> f64 {
-    let sum: i64 = 0
-    for l in r.loops { sum += flat.twice_area(l) }
-    sum.to_f64() / 2_000_000.0
+    let sum = 0.0
+    for l in r.loops { sum += flat.twice_area(l).to_f64() }
+    sum / 2_000_000.0
 }
 
 /// How often the boundaries of two sets of outlines go around a point decides what is inside.
@@ -52,8 +55,12 @@ pub struct flat.Edge { pub a: flat.Pt, pub b: flat.Pt, pub second: bool }
 @derive(Copy)
 priv struct Wall { lo: flat.Pt, hi: flat.Pt, first: i64, second: i64 }
 
-/// Above zero when `p` is left of the way from `a` to `b`, below when it's right.
-pub fn flat.turn(a: flat.Pt, b: flat.Pt, p: flat.Pt) -> i64 { (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) }
+/// Above zero when `p` is left of the way from `a` to `b`, below when it's right. Points farther
+/// than `flat.FAR` count as moved in to it.
+pub fn flat.turn(a: flat.Pt, b: flat.Pt, p: flat.Pt) -> i64 { turn_of(held(a), held(b), held(p)) }
+
+/// `flat.turn` of points within `flat.FAR`.
+priv fn turn_of(a: flat.Pt, b: flat.Pt, p: flat.Pt) -> i64 { (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) }
 
 /// `p`, when it's on the way from `a` to `b` or up to half a micrometre off, but at neither end. Any more, and
 /// the pieces of a square's two diagonals would split each other for ever.
@@ -63,7 +70,7 @@ priv fn touches(a: flat.Pt, b: flat.Pt, p: flat.Pt) -> bool {
     let along = (p.x - a.x) * dx + (p.y - a.y) * dy
     let size = dx * dx + dy * dy
     if along <= 0 || along >= size { return false }
-    let off = flat.turn(a, b, p).to_f64()
+    let off = turn_of(a, b, p).to_f64()
     off * off <= 0.25 * size.to_f64()
 }
 
@@ -75,46 +82,131 @@ priv struct Split { edge: u64, at: flat.Pt, along: i64 }
 @derive(Copy)
 priv struct Span { left: i64, right: i64, low: i64, high: i64, piece: u64 }
 
+/// How much more work an operation on regions may do. A step is about one pair of pieces of
+/// outline looked at, and each piece that is kept costs 32 steps, for its memory. A
+/// program that takes outlines from anyone gives each job one, and so bounds its time and memory.
+@derive(Copy)
+pub struct flat.Work { pub left: u64 }
+
+/// The work that each operation without a `flat.Work` may do: up to about ten seconds, and less
+/// than a gigabyte. More traps; the operations that take a `flat.Work` fail instead.
+pub const flat.WORK: u64 = 400_000_000
+
+/// An operation needed more work than was left. `work` is what the step that ran out asked for.
+@derive(Copy, std.Show)
+pub struct flat.TooLarge { pub work: u64 }
+
+/// What a piece of outline that is kept costs, in steps of work.
+priv const PIECE: u64 = 32
+
+priv fn spend(mut work: flat.Work, steps: u64) fails { flat.TooLarge } {
+    if steps > work.left {
+        work.left = 0
+        fail flat.TooLarge { work: steps }
+    }
+    work.left -= steps
+}
+
+/// The way from `a` to `b`, for a `Grid`.
+@derive(Copy)
+priv struct Seg { a: flat.Pt, b: flat.Pt }
+
+/// Cells over the plane, about as many as there are pieces and none smaller than the average
+/// piece, so that each piece is in only a few of them. `keys` has a cell's number times `SHIFT`
+/// plus a piece's number for every cell that the piece goes through, in order.
+priv struct Grid { x0: i64, y0: i64, w: i64, h: i64, columns: i64, rows: i64, keys: Vec<u64> }
+
+priv const SHIFT: u64 = 4_294_967_296
+
+priv fn column_of(g: Grid, x: i64) -> i64 { std.num.clamp((x - g.x0) / g.w, 0, g.columns - 1) }
+priv fn row_of(g: Grid, y: i64) -> i64 { std.num.clamp((y - g.y0) / g.h, 0, g.rows - 1) }
+priv fn cell_of(g: Grid, p: flat.Pt) -> u64 { (row_of(g, p.y) * g.columns + column_of(g, p.x)).to_u64() }
+
+/// Where the way of `s` is at `x`, which is between its ends.
+priv fn y_at(s: Seg, x: i64) -> f64 {
+    s.a.y.to_f64() + (s.b.y - s.a.y).to_f64() * (x - s.a.x).to_f64() / (s.b.x - s.a.x).to_f64()
+}
+
+priv fn gridded(segs: [Seg], mut work: flat.Work) -> Grid fails { flat.TooLarge } {
+    let (x0, y0, x1, y1) = (i64.MAX, i64.MAX, i64.MIN, i64.MIN)
+    let (dx, dy): (i64, i64) = (0, 0)
+    for s in segs {
+        x0 = std.num.min(x0, std.num.min(s.a.x, s.b.x))
+        x1 = std.num.max(x1, std.num.max(s.a.x, s.b.x))
+        y0 = std.num.min(y0, std.num.min(s.a.y, s.b.y))
+        y1 = std.num.max(y1, std.num.max(s.a.y, s.b.y))
+        dx += std.num.max(s.a.x, s.b.x) - std.num.min(s.a.x, s.b.x)
+        dy += std.num.max(s.a.y, s.b.y) - std.num.min(s.a.y, s.b.y)
+    }
+    if segs.is_empty() { return Grid { x0: 0, y0: 0, w: 1, h: 1, columns: 1, rows: 1, keys: [] } }
+    let n = segs.len().to_f64()
+    let (wide, high) = ((x1 - x0 + 1).to_f64(), (y1 - y0 + 1).to_f64())
+    // Square cells, as many as the pieces, unless the box is too narrow for that.
+    let w = std.f64.clamp(std.f64.sqrt(wide * high / n), 1.0, wide)
+    let h = std.f64.clamp(wide * high / (n * w), 1.0, high)
+    let (w, h) = (std.f64.ceil(std.f64.max(w, dx.to_f64() / n)).to_i64(), std.f64.ceil(std.f64.max(h, dy.to_f64() / n)).to_i64())
+    let g = Grid { x0, y0, w, h, columns: (x1 - x0) / w + 1, rows: (y1 - y0) / h + 1, keys: Vec.with_capacity(segs.len() * 2) }
+    let cells: Vec<u64> = []
+    for i in 0..segs.len() {
+        cells.clear()
+        cells_of(g, segs[i], mut cells)
+        spend(mut work, cells.len())?
+        for c in cells { g.keys.push(c * SHIFT + i) }
+    }
+    g.keys.sort()
+    g
+}
+
+/// Adds the numbers of the cells of `g` that `s` goes through, with a micrometre more on every
+/// side, for what only just touches.
+priv fn cells_of(g: Grid, s: Seg, mut out: Vec<u64>) {
+    let (l, r) = (std.num.min(s.a.x, s.b.x), std.num.max(s.a.x, s.b.x))
+    for c in column_of(g, l - 1)..=column_of(g, r + 1) {
+        let (low, high) = if l == r { (std.num.min(s.a.y, s.b.y), std.num.max(s.a.y, s.b.y)) } else {
+            let (from, to) = (y_at(s, std.num.clamp(g.x0 + c * g.w - 1, l, r)), y_at(s, std.num.clamp(g.x0 + (c + 1) * g.w, l, r)))
+            (std.f64.floor(std.f64.min(from, to)).to_i64(), std.f64.ceil(std.f64.max(from, to)).to_i64())
+        }
+        for row in row_of(g, low - 1)..=row_of(g, high + 1) { out.push((row * g.columns + c).to_u64()) }
+    }
+}
+
 /// The pieces split wherever they cross or touch, so that they meet at their ends only.
-priv fn untangled(move edges: Vec<flat.Edge>) -> Vec<flat.Edge> {
+priv fn untangled(move edges: Vec<flat.Edge>, mut work: flat.Work) -> Vec<flat.Edge> fails { flat.TooLarge } {
     let pieces = edges
     // Rounding a crossing to whole micrometres can make a new one next to it, hence again.
     for _ in 0..12 {
-        let splits: Vec<Split> = []
-        // Only pieces in the same level strip can meet.
-        let (from, to): (i64, i64) = (i64.MAX, i64.MIN)
-        for p in pieces {
-            from = std.num.min(from, std.num.min(p.a.y, p.b.y))
-            to = std.num.max(to, std.num.max(p.a.y, p.b.y))
-        }
         if pieces.is_empty() { return pieces }
-        let count = std.num.clamp(pieces.len().to_i64() / 8, 1, 4_096)
-        let size = (to - from) / count + 1
-        let lists: Vec<Vec<Span>> = []
-        for _ in 0..count { lists.push([]) }
-        for i in 0..pieces.len() {
-            let p = pieces[i]
-            let (low, high) = (std.num.min(p.a.y, p.b.y), std.num.max(p.a.y, p.b.y))
-            let span = Span { left: std.num.min(p.a.x, p.b.x), right: std.num.max(p.a.x, p.b.x), low, high, piece: i }
-            // One more micrometre on both sides, for what only just touches.
-            for k in std.num.max(low - 1 - from, 0) / size..std.num.min((high + 1 - from) / size, count - 1) + 1 { lists[k.to_u64()].push(span) }
-        }
-        for k in 0..count {
-            lists[k.to_u64()].sort_by { p, q => p.left.cmp(q.left) }
-            let list = lists[k.to_u64()]
+        // Only pieces in the same cell can meet. Each split is made in the cell where it is.
+        let g = gridded([Seg { a: p.a, b: p.b } for p in pieces], mut work)?
+        let splits: Vec<Split> = []
+        let list: Vec<Span> = []
+        let at: u64 = 0
+        while at < g.keys.len() {
+            let cell = g.keys[at] / SHIFT
+            list.clear()
+            while at < g.keys.len() && g.keys[at] / SHIFT == cell {
+                let i = g.keys[at] % SHIFT
+                let p = pieces[i]
+                list.push(Span { left: std.num.min(p.a.x, p.b.x), right: std.num.max(p.a.x, p.b.x), low: std.num.min(p.a.y, p.b.y), high: std.num.max(p.a.y, p.b.y), piece: i })
+                at += 1
+            }
+            if list.len() < 2 { continue }
+            list.sort_by { p, q => p.left.cmp(q.left) }
             for i in 0..list.len() {
                 let p = list[i]
+                let tried: u64 = 0
                 for j in i + 1..list.len() {
                     let q = list[j]
                     if q.left > p.right + 1 { break }
+                    tried += 1
                     if q.low > p.high + 1 || q.high < p.low - 1 { continue }
-                    // Two that share several strips are looked at in the first of them only.
-                    if std.num.max(std.num.max(p.low, q.low) - 1 - from, 0) / size != k { continue }
-                    meet(pieces[p.piece], p.piece, pieces[q.piece], q.piece, mut splits)
+                    meet(pieces[p.piece], p.piece, pieces[q.piece], q.piece, g, cell, mut splits)
                 }
+                spend(mut work, tried)?
             }
         }
         if splits.is_empty() { return pieces }
+        spend(mut work, splits.len() * PIECE)?
         splits.sort_by { s, t => match s.edge.cmp(t.edge) { .Equal => s.along.cmp(t.along), o => o } }
         let next: Vec<flat.Edge> = Vec.with_capacity(pieces.len() + splits.len())
         let at: u64 = 0
@@ -135,27 +227,28 @@ priv fn untangled(move edges: Vec<flat.Edge>) -> Vec<flat.Edge> {
     pieces
 }
 
-/// Adds the splits that `p` and `q` need because of each other.
-priv fn meet(p: flat.Edge, i: u64, q: flat.Edge, j: u64, mut splits: Vec<Split>) {
+/// Adds the splits that `p` and `q` need because of each other, at places in `cell` of `g`.
+priv fn meet(p: flat.Edge, i: u64, q: flat.Edge, j: u64, g: Grid, cell: u64, mut splits: Vec<Split>) {
     let touching = false
     for end in [q.a, q.b] {
         if touches(p.a, p.b, end) {
-            splits.push(split(p, i, end))
+            if cell_of(g, end) == cell { splits.push(split(p, i, end)) }
             touching = true
         }
     }
     for end in [p.a, p.b] {
         if touches(q.a, q.b, end) {
-            splits.push(split(q, j, end))
+            if cell_of(g, end) == cell { splits.push(split(q, j, end)) }
             touching = true
         }
     }
     if touching || p.a == q.a || p.a == q.b || p.b == q.a || p.b == q.b { return }
-    let (s, t) = (flat.turn(p.a, p.b, q.a), flat.turn(p.a, p.b, q.b))
-    let (u, v) = (flat.turn(q.a, q.b, p.a), flat.turn(q.a, q.b, p.b))
+    let (s, t) = (turn_of(p.a, p.b, q.a), turn_of(p.a, p.b, q.b))
+    let (u, v) = (turn_of(q.a, q.b, p.a), turn_of(q.a, q.b, p.b))
     if (s > 0) == (t > 0) || (u > 0) == (v > 0) || s == 0 || t == 0 || u == 0 || v == 0 { return }
     let part = u.to_f64() / (u - v).to_f64()
     let at = flat.pt(p.a.x + std.f64.round((p.b.x - p.a.x).to_f64() * part).to_i64(), p.a.y + std.f64.round((p.b.y - p.a.y).to_f64() * part).to_i64())
+    if cell_of(g, at) != cell { return }
     splits.push(split(p, i, at))
     splits.push(split(q, j, at))
 }
@@ -184,58 +277,187 @@ priv fn walls(pieces: [flat.Edge]) -> Vec<Wall> {
     out
 }
 
-/// Walls by the strips of the plane that they're in, for finding those beside a point fast.
-priv struct Strips { from: i64, size: i64, lists: Vec<Vec<u64>> }
-
 priv fn swapped(p: flat.Pt) -> flat.Pt { flat.pt(p.y, p.x) }
 
-/// The walls in horizontal strips, or in vertical ones when `flip`.
-priv fn strips(all: [Wall], flip: bool) -> Strips {
-    let (from, to): (i64, i64) = (i64.MAX, i64.MIN)
-    for w in all {
-        for p in [w.lo, w.hi] {
-            let y = if flip { p.x } else { p.y }
-            from = std.num.min(from, y)
-            to = std.num.max(to, y)
-        }
-    }
-    if all.is_empty() { return Strips { from: 0, size: 1, lists: [] } }
-    let count = std.num.clamp(all.len().to_i64() / 4, 1, 512)
-    let size = (to - from) / count + 1
-    let lists: Vec<Vec<u64>> = []
-    for _ in 0..count { lists.push([]) }
-    for i in 0..all.len() {
-        let (a, b) = if flip { (all[i].lo.x, all[i].hi.x) } else { (all[i].lo.y, all[i].hi.y) }
-        for s in (std.num.min(a, b) - from) / size..(std.num.max(a, b) - from) / size + 1 { lists[s.to_u64()].push(i) }
-    }
-    Strips { from, size, lists }
+/// Whether `o` is left of `s`, where a level line half a micrometre above `s.a` crosses both.
+/// Both go up from `a` to `b`, and they meet at their ends only.
+priv fn left_of(o: Seg, s: Seg) -> bool {
+    if o.a.y >= s.a.y {
+        // `o.a` is beside `s`, or `o` and `s` start at the same place.
+        let t = turn_of(s.a, s.b, o.a)
+        if t != 0 { return t > 0 }
+        if o.b.y <= s.b.y { turn_of(s.a, s.b, o.b) > 0 } else { turn_of(o.a, o.b, s.b) < 0 }
+    } else { turn_of(o.a, o.b, s.a) < 0 }
 }
 
-/// How often the first and the second set go around the place just before the middle of
-/// `all[i]`: at its left, or below it when `flip`.
-priv fn before(all: [Wall], by: Strips, i: u64, flip: bool) -> (i64, i64) {
-    let w = all[i]
-    // Twice the middle, to stay with whole numbers.
-    let mid = if flip { flat.pt(w.lo.y + w.hi.y, w.lo.x + w.hi.x) } else { flat.pt(w.lo.x + w.hi.x, w.lo.y + w.hi.y) }
-    let (first, second): (i64, i64) = (0, 0)
-    for j in by.lists[((mid.y / 2 - by.from) / by.size).to_u64()] {
-        if j == i { continue }
-        let o = all[j]
-        let (a, b) = if flip { (swapped(o.lo), swapped(o.hi)) } else { (o.lo, o.hi) }
-        // `up` is 1 when the way from `a` to `b` goes up.
-        let up: i64 = if a.y < b.y { 1 } else { -1 }
-        let (low, high) = if up == 1 { (a, b) } else { (b, a) }
-        if low.y * 2 > mid.y || high.y * 2 <= mid.y { continue }
-        let side = (high.x - low.x) * (mid.y - 2 * low.y) - (high.y - low.y) * (mid.x - 2 * low.x)
-        if side < 0 {
-            // What goes down at the left goes around the place counterclockwise. Swapping x and
-            // y turns that round.
-            let count = if flip { up } else { -up }
-            first += count * o.first
-            second += count * o.second
+/// The pieces that a level line crosses, in a tree in order from left to right: a treap, whose
+/// ranks look random. `sum` has what passing all of a piece's subtree adds.
+priv struct Tree {
+    root: u64
+    up: Vec<u64>
+    left: Vec<u64>
+    right: Vec<u64>
+    rank: Vec<u64>
+    sum: Vec<(i64, i64)>
+}
+
+priv const NONE: u64 = 18_446_744_073_709_551_615
+
+@overflow(wrap)
+priv fn rank_of(k: u64) -> u64 {
+    let x = (k + 1) * 11_400_714_819_323_198_485
+    x ^ (x >> 29)
+}
+
+priv fn Tree.sum_of(t: Tree, x: u64) -> (i64, i64) { if x == NONE { (0, 0) } else { t.sum[x] } }
+
+priv fn added(a: (i64, i64), b: (i64, i64)) -> (i64, i64) { (a.0 + b.0, a.1 + b.1) }
+
+priv fn update(mut t: Tree, x: u64, adds: [(i64, i64)]) { t.sum[x] = added(adds[x], added(t.sum_of(t.left[x]), t.sum_of(t.right[x]))) }
+
+/// `x` in its parent's place, and the parent below it.
+priv fn rotate_up(mut t: Tree, x: u64, adds: [(i64, i64)]) {
+    let (p, g) = (t.up[x], t.up[t.up[x]])
+    if t.left[p] == x {
+        let c = t.right[x]
+        t.left[p] = c
+        if c != NONE { t.up[c] = p }
+        t.right[x] = p
+    } else {
+        let c = t.left[x]
+        t.right[p] = c
+        if c != NONE { t.up[c] = p }
+        t.left[x] = p
+    }
+    t.up[p] = x
+    t.up[x] = g
+    if g == NONE { t.root = x } else if t.left[g] == p { t.left[g] = x } else { t.right[g] = x }
+    update(mut t, p, adds)
+    update(mut t, x, adds)
+}
+
+/// Puts `segs[k]` in its place, and returns how many steps that took.
+priv fn insert(mut t: Tree, segs: [Seg], k: u64, adds: [(i64, i64)]) -> u64 {
+    t.left[k] = NONE
+    t.right[k] = NONE
+    t.sum[k] = adds[k]
+    t.up[k] = NONE
+    if t.root == NONE {
+        t.root = k
+        return 1
+    }
+    let at = t.root
+    let steps: u64 = 1
+    loop {
+        steps += 1
+        if left_of(segs[k], segs[at]) {
+            if t.left[at] == NONE {
+                t.left[at] = k
+                break
+            }
+            at = t.left[at]
+        } else {
+            if t.right[at] == NONE {
+                t.right[at] = k
+                break
+            }
+            at = t.right[at]
         }
     }
-    (first, second)
+    t.up[k] = at
+    while at != NONE {
+        t.sum[at] = added(t.sum[at], adds[k])
+        at = t.up[at]
+    }
+    while t.up[k] != NONE && t.rank[t.up[k]] < t.rank[k] { rotate_up(mut t, k, adds) }
+    steps
+}
+
+/// Takes `k` out, and returns how many steps that took.
+priv fn remove(mut t: Tree, k: u64, adds: [(i64, i64)]) -> u64 {
+    let steps: u64 = 1
+    loop {
+        let (l, r) = (t.left[k], t.right[k])
+        if l == NONE && r == NONE { break }
+        rotate_up(mut t, if l == NONE { r } else if r == NONE { l } else if t.rank[l] > t.rank[r] { l } else { r }, adds)
+        steps += 1
+    }
+    let p = t.up[k]
+    if p == NONE {
+        t.root = NONE
+        return steps
+    }
+    if t.left[p] == k { t.left[p] = NONE } else { t.right[p] = NONE }
+    let at = p
+    while at != NONE {
+        t.sum[at] = (t.sum[at].0 - adds[k].0, t.sum[at].1 - adds[k].1)
+        at = t.up[at]
+        steps += 1
+    }
+    steps
+}
+
+/// What passing all the pieces left of `k` adds.
+priv fn before(t: Tree, k: u64, adds: [(i64, i64)]) -> (i64, i64) {
+    let sum = t.sum_of(t.left[k])
+    let x = k
+    while t.up[x] != NONE {
+        let p = t.up[x]
+        if t.right[p] == x { sum = added(sum, added(adds[p], t.sum_of(t.left[p]))) }
+        x = p
+    }
+    sum
+}
+
+/// For each wall that isn't level, how often the first and the second set go around the place
+/// at its left, half a micrometre above its lower end; with `flip`, for each that isn't
+/// upright, the place below it. A level line goes up the plane, with the walls that it crosses
+/// in order, and counts those at the left.
+priv fn windings(all: [Wall], flip: bool, mut work: flat.Work) -> Vec<(i64, i64)> fails { flat.TooLarge } {
+    let segs: Vec<Seg> = []
+    // The wall of each piece, and what passing it from left to right adds.
+    let of: Vec<u64> = []
+    let adds: Vec<(i64, i64)> = []
+    for i in 0..all.len() {
+        let o = all[i]
+        let (a, b) = if flip { (swapped(o.lo), swapped(o.hi)) } else { (o.lo, o.hi) }
+        if a.y == b.y { continue }
+        // What goes down at the left goes around the place counterclockwise. Swapping x and y
+        // turns that round.
+        let up: i64 = if a.y < b.y { 1 } else { -1 }
+        let count = if flip { up } else { -up }
+        segs.push(if up == 1 { Seg { a, b } } else { Seg { a: b, b: a } })
+        of.push(i)
+        adds.push((count * o.first, count * o.second))
+    }
+    let out: Vec<(i64, i64)> = Vec.filled(all.len(), (0i64, 0i64))
+    let m = segs.len()
+    let t = Tree { root: NONE, up: Vec.filled(m, NONE), left: Vec.filled(m, NONE), right: Vec.filled(m, NONE), rank: [rank_of(k) for k in 0..m], sum: Vec.filled(m, (0i64, 0i64)) }
+    let starts = [k for k in 0..m]
+    starts.sort_by { p, q => segs[p].a.y.cmp(segs[q].a.y) }
+    let ends = [k for k in 0..m]
+    ends.sort_by { p, q => segs[p].b.y.cmp(segs[q].b.y) }
+    let (s, e): (u64, u64) = (0, 0)
+    while s < m {
+        let y = segs[starts[s]].a.y
+        let steps: u64 = 0
+        // Those that end below the line go first, so that all in the tree cross it.
+        while e < m && segs[ends[e]].b.y <= y {
+            steps += remove(mut t, ends[e], adds)
+            e += 1
+        }
+        let from = s
+        while s < m && segs[starts[s]].a.y == y {
+            steps += insert(mut t, segs, starts[s], adds)
+            s += 1
+        }
+        for j in from..s {
+            out[of[starts[j]]] = before(t, starts[j], adds)
+            steps += 8
+        }
+        spend(mut work, steps)?
+    }
+    out
 }
 
 /// The farthest from the origin that a coordinate or an offset goes, in micrometres: 100 m. The
@@ -245,19 +467,34 @@ pub const flat.FAR: i64 = 100_000_000
 priv fn held(p: flat.Pt) -> flat.Pt { flat.pt(std.num.clamp(p.x, -flat.FAR, flat.FAR), std.num.clamp(p.y, -flat.FAR, flat.FAR)) }
 
 /// The region that `rule` makes of two sets of closed outlines, which may cross, overlap and
-/// touch in any way. Points farther than `flat.FAR` are moved in to it.
+/// touch in any way. Points farther than `flat.FAR` are moved in to it. Traps after
+/// `flat.WORK`; `flat.resolve_within` fails instead.
 pub fn flat.resolve(move edges: Vec<flat.Edge>, rule: flat.Rule) -> flat.Region {
+    let work = flat.Work { left: flat.WORK }
+    flat.resolve_within(move edges, rule, mut work) ?? too_large()
+}
+
+/// Traps, for an operation that can't fail but had more to do than `flat.WORK`.
+priv fn too_large() -> flat.Region {
+    assert false
+    flat.Region.none()
+}
+
+/// `flat.resolve`, with no more than the work left in `work`.
+pub fn flat.resolve_within(move edges: Vec<flat.Edge>, rule: flat.Rule, mut work: flat.Work) -> flat.Region fails { flat.TooLarge } {
+    spend(mut work, edges.len() * PIECE)?
     for i in 0..edges.len() { edges[i] = flat.Edge { a: held(edges[i].a), b: held(edges[i].b), second: edges[i].second } }
     edges.retain { e => e.a != e.b }
-    let all = walls(untangled(move edges))
+    let all = walls(untangled(move edges, mut work)?)
     if all.is_empty() { return flat.Region.none() }
-    let (rows, columns) = (strips(all, false), strips(all, true))
+    let rows = windings(all, false, mut work)?
+    // Level walls are counted from below.
+    let columns = if (all.any { w => w.lo.y == w.hi.y }) { windings(all, true, mut work)? } else { [] }
     let kept: Vec<flat.Edge> = []
     for i in 0..all.len() {
         let w = all[i]
         let flat = w.lo.y == w.hi.y
-        // Two calls, as an `if` for the argument would copy the strips.
-        let (first, second) = if flat { before(all, columns, i, true) } else { before(all, rows, i, false) }
+        let (first, second) = if flat { columns[i] } else { rows[i] }
         // `lo` is at the left, or straight below. For a flat wall the other side is above, and
         // on the left of the way to `hi`; for any other it's at the right.
         let up: i64 = if w.lo.y < w.hi.y { 1 } else { -1 }
@@ -343,11 +580,11 @@ pub fn flat.Region.push_edges(r: flat.Region, mut edges: Vec<flat.Edge>, second:
     for l in r.loops { for i in 0..l.len() { edges.push(flat.Edge { a: l[i], b: l[(i + 1) % l.len()], second }) } }
 }
 
-priv fn combined(a: flat.Region, b: flat.Region, rule: flat.Rule) -> flat.Region {
+priv fn combined(a: flat.Region, b: flat.Region, rule: flat.Rule, mut work: flat.Work) -> flat.Region fails { flat.TooLarge } {
     let edges: Vec<flat.Edge> = []
     a.push_edges(mut edges, false)
     b.push_edges(mut edges, true)
-    flat.resolve(move edges, rule)
+    flat.resolve_within(move edges, rule, mut work)?
 }
 
 /// The outlines whose boxes meet the box of `other`. No others change what's inside of it.
@@ -372,31 +609,55 @@ priv fn flat.box_of(points: [flat.Pt]) -> (flat.Pt, flat.Pt) {
     (lo, hi)
 }
 
+/// Each operation on regions that doesn't take a `flat.Work` may do `flat.WORK`, and traps
+/// past it. The ones that end in `_within` fail instead, and take what they did from `work`.
 pub fn flat.Region.union(a: flat.Region, b: flat.Region) -> flat.Region {
-    if a.is_empty() || a == b { b.clone() } else if b.is_empty() { a.clone() } else { combined(a, b, .Union) }
+    let work = flat.Work { left: flat.WORK }
+    a.union_within(b, mut work) ?? too_large()
 }
+pub fn flat.Region.union_within(a: flat.Region, b: flat.Region, mut work: flat.Work) -> flat.Region fails { flat.TooLarge } {
+    if a.is_empty() || a == b { b.clone() } else if b.is_empty() { a.clone() } else { combined(a, b, .Union, mut work)? }
+}
+
 pub fn flat.Region.intersect(a: flat.Region, b: flat.Region) -> flat.Region {
+    let work = flat.Work { left: flat.WORK }
+    a.intersect_within(b, mut work) ?? too_large()
+}
+pub fn flat.Region.intersect_within(a: flat.Region, b: flat.Region, mut work: flat.Work) -> flat.Region fails { flat.TooLarge } {
     if a == b { return a.clone() }
     let (p, q) = (a.near(b), b.near(a))
-    if p.is_empty() || q.is_empty() { flat.Region.none() } else { combined(p, q, .Intersection) }
+    if p.is_empty() || q.is_empty() { flat.Region.none() } else { combined(p, q, .Intersection, mut work)? }
 }
+
 pub fn flat.Region.subtract(a: flat.Region, b: flat.Region) -> flat.Region {
+    let work = flat.Work { left: flat.WORK }
+    a.subtract_within(b, mut work) ?? too_large()
+}
+pub fn flat.Region.subtract_within(a: flat.Region, b: flat.Region, mut work: flat.Work) -> flat.Region fails { flat.TooLarge } {
     if a.is_empty() || a == b { return flat.Region.none() }
     let q = b.near(a)
-    if q.is_empty() { a.clone() } else { combined(a, q, .Difference) }
+    if q.is_empty() { a.clone() } else { combined(a, q, .Difference, mut work)? }
 }
 
 /// Whether `p` is inside, by how often the outlines go around it. On an outline it may be either.
+/// Points farther than `flat.FAR` count as moved in to it.
 pub fn flat.Region.contains(r: flat.Region, p: flat.Pt) -> bool {
     let count: i64 = 0
-    for l in r.loops {
-        for i in 0..l.len() {
-            let (a, b) = (l[i], l[(i + 1) % l.len()])
-            if a.y <= p.y && b.y > p.y && flat.turn(a, b, p) > 0 { count += 1 }
-            if b.y <= p.y && a.y > p.y && flat.turn(a, b, p) < 0 { count -= 1 }
-        }
-    }
+    for l in r.loops { count += around(l, held(p)) }
     count > 0
+}
+
+priv fn inside_loop(l: [flat.Pt], p: flat.Pt) -> bool { around(l, held(p)) > 0 }
+
+/// How often `l` goes around `p`, counterclockwise.
+priv fn around(l: [flat.Pt], p: flat.Pt) -> i64 {
+    let count: i64 = 0
+    for i in 0..l.len() {
+        let (a, b) = (held(l[i]), held(l[(i + 1) % l.len()]))
+        if a.y <= p.y && b.y > p.y && turn_of(a, b, p) > 0 { count += 1 }
+        if b.y <= p.y && a.y > p.y && turn_of(a, b, p) < 0 { count -= 1 }
+    }
+    count
 }
 
 /// How far the straight pieces of an arc may be off it, in micrometres.
@@ -410,22 +671,56 @@ pub fn flat.moved(p: flat.Pt, x: f64, y: f64) -> flat.Pt { flat.pt(p.x + std.f64
 /// The region grown by `distance` micrometres on every side, with round corners, or shrunk
 /// when it's negative. No more than `flat.FAR` either way.
 pub fn flat.Region.offset(r: flat.Region, by: i64) -> flat.Region {
+    let work = flat.Work { left: flat.WORK }
+    r.offset_within(by, mut work) ?? too_large()
+}
+
+/// The work that one try at an offset may do for each moved piece of outline, and more for
+/// each corner, before it's done in two halves instead: the outlines of a ragged region, moved
+/// far, cross each other many times, but the first half takes the rags away. Most offsets need
+/// less than half of it.
+priv const TRY: u64 = 3 * PIECE
+priv const TRY_CORNER: u64 = 2 * PIECE
+
+pub fn flat.Region.offset_within(r: flat.Region, by: i64, mut work: flat.Work) -> flat.Region fails { flat.TooLarge } {
     let distance = std.num.clamp(by, -flat.FAR, flat.FAR)
     if distance == 0 || r.is_empty() { return r.clone() }
     if distance < 0 {
         // Nothing is left of what's narrower than twice the distance.
         let (lo, hi) = r.bounds()
+        let (lo, hi) = (held(lo), held(hi))
         if -2 * distance >= std.num.min(hi.x - lo.x, hi.y - lo.y) { return flat.Region.none() }
     }
+    let edges = moved_edges(r, distance, mut work)?
+    // Rounding leaves points that make no difference.
+    if distance > -64 && distance < 64 { return flat.resolve_within(move edges, .Union, mut work)?.simplified_within(8, mut work)? }
+    let corners: u64 = 0
+    for l in r.loops { corners += l.len() }
+    let trial = flat.Work { left: std.num.min(work.left, (edges.len() + 1_024) * TRY + corners * TRY_CORNER) }
+    let before = trial.left
+    let done = try flat.resolve_within(move edges, .Union, mut trial)
+    spend(mut work, before - trial.left)?
+    if done is .Ok(out) { return out.simplified_within(8, mut work)? }
+    // A shape grown by a and then by b is grown by a + b, and shrinking is the same.
+    let half = distance / 2
+    r.offset_within(half, mut work)?.offset_within(distance - half, mut work)?
+}
+
+/// The outlines of `r` moved by `distance`, crossing themselves and each other where they
+/// would.
+priv fn moved_edges(r: flat.Region, distance: i64, mut work: flat.Work) -> Vec<flat.Edge> fails { flat.TooLarge } {
     let d = distance.to_f64()
     let step = 2.0 * std.f64.acos(std.f64.max(1.0 - ARC_ERROR / std.f64.abs(d), 0.5))
     let edges: Vec<flat.Edge> = []
-    for l in r.loops {
+    for loop_ in r.loops {
+        let l = [held(p) for p in loop_]
         let n = l.len()
+        spend(mut work, n * PIECE)?
         // Every edge moved outwards, which is to its right, and the moved edges joined.
         let path: Vec<flat.Pt> = Vec.with_capacity(n * 3)
         for i in 0..n {
             let (a, p, b) = (l[(i + n - 1) % n], l[i], l[(i + 1) % n])
+            if a == p || p == b { continue }
             let (ux, uy) = unit(a, p)
             let (vx, vy) = unit(p, b)
             let cross = ux * vy - uy * vx
@@ -441,6 +736,7 @@ pub fn flat.Region.offset(r: flat.Region, by: i64) -> flat.Region {
                 // A gap to close: an arc about the corner.
                 let steps = std.f64.ceil(std.f64.abs(angle) / step)
                 let steps = std.f64.clamp(steps, 1.0, ARC_STEPS)
+                spend(mut work, steps.to_u64() * PIECE)?
                 for k in 1..steps.to_u64() {
                     let (s, c) = std.f64.sin_cos(angle * k.to_f64() / steps)
                     path.push(flat.moved(p, (uy * c + ux * s) * d, (uy * s - ux * c) * d))
@@ -457,8 +753,7 @@ pub fn flat.Region.offset(r: flat.Region, by: i64) -> flat.Region {
             if a != b { edges.push(flat.Edge { a, b, second: false }) }
         }
     }
-    // Rounding leaves points that make no difference.
-    flat.resolve(move edges, .Union).simplified(8)
+    edges
 }
 
 priv fn unit(a: flat.Pt, b: flat.Pt) -> (f64, f64) {
@@ -468,10 +763,20 @@ priv fn unit(a: flat.Pt, b: flat.Pt) -> (f64, f64) {
 }
 
 /// Without anything narrower than `width`, which may round corners a little.
-pub fn flat.Region.without_slivers(r: flat.Region, width: i64) -> flat.Region { r.offset(-width / 2).offset(width / 2).intersect(r) }
+pub fn flat.Region.without_slivers(r: flat.Region, width: i64) -> flat.Region {
+    let work = flat.Work { left: flat.WORK }
+    r.without_slivers_within(width, mut work) ?? too_large()
+}
+pub fn flat.Region.without_slivers_within(r: flat.Region, width: i64, mut work: flat.Work) -> flat.Region fails { flat.TooLarge } {
+    r.offset_within(-width / 2, mut work)?.offset_within(width / 2, mut work)?.intersect_within(r, mut work)?
+}
 
 /// With as few points as describe it to within `tolerance`.
 pub fn flat.Region.simplified(r: flat.Region, tolerance: i64) -> flat.Region {
+    let work = flat.Work { left: flat.WORK }
+    r.simplified_within(tolerance, mut work) ?? too_large()
+}
+pub fn flat.Region.simplified_within(r: flat.Region, tolerance: i64, mut work: flat.Work) -> flat.Region fails { flat.TooLarge } {
     let edges: Vec<flat.Edge> = []
     let same = true
     for l in r.loops {
@@ -489,7 +794,7 @@ pub fn flat.Region.simplified(r: flat.Region, tolerance: i64) -> flat.Region {
         if kept.len() != ring.len() { same = false }
         if kept.len() > 3 { for i in 1..kept.len() { edges.push(flat.Edge { a: kept[i - 1], b: kept[i], second: false }) } }
     }
-    if same { r.clone() } else { flat.resolve(move edges, .Union) }
+    if same { r.clone() } else { flat.resolve_within(move edges, .Union, mut work)? }
 }
 
 /// The line with as few of its points as stay within `tolerance` of it. Both ends stay.
@@ -537,17 +842,25 @@ pub fn flat.Region.islands(r: flat.Region) -> Vec<flat.Region> {
     for l in r.loops { if flat.twice_area(l) > 0 { out.push(flat.Region { loops: [l.clone()] }) } }
     if out.len() == r.loops.len() { return out }
     let sizes: Vec<i64> = [flat.twice_area(o.loops[0]) for o in out]
+    let boxes = [box_of(o.loops[0]) for o in out]
     for l in r.loops {
-        if flat.twice_area(l) > 0 { continue }
+        if l.is_empty() || flat.twice_area(l) > 0 { continue }
         // Holes are in the smallest island that is around them. Two of a hole's points could
-        // touch the outline, but not its every edge's middle.
+        // touch the outline, but not its every edge's middle: some of them vote.
+        let (lo, hi) = box_of(l)
+        let every = l.len() / 15 + 1
         let best: Option<u64> = .None
         for i in 0..out.len() {
             if best is .Some(b) && sizes[b] <= sizes[i] { continue }
-            let only = flat.Region { loops: [out[i].loops[0].clone()] }
-            let votes: u64 = 0
-            for k in 0..l.len() { if only.contains(flat.pt((l[k].x + l[(k + 1) % l.len()].x) / 2, (l[k].y + l[(k + 1) % l.len()].y) / 2)) { votes += 1 } }
-            if votes * 2 > l.len() { best = .Some(i) }
+            let (low, high) = boxes[i]
+            if lo.x < low.x || lo.y < low.y || hi.x > high.x || hi.y > high.y { continue }
+            let (votes, asked): (u64, u64) = (0, 0)
+            for k in 0..l.len() {
+                if k % every != 0 { continue }
+                asked += 1
+                if inside_loop(out[i].loops[0], flat.pt((l[k].x + l[(k + 1) % l.len()].x) / 2, (l[k].y + l[(k + 1) % l.len()].y) / 2)) { votes += 1 }
+            }
+            if votes * 2 > asked { best = .Some(i) }
         }
         if best is .Some(b) { out[b].loops.push(l.clone()) }
     }

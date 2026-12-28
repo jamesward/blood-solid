@@ -75,8 +75,31 @@ priv fn unmatched(loops: [Vec<u64>]) -> Set<Edge> {
     out
 }
 
-/// `ids` with the corners of `candidates` that lie on its unmatched edges put in their place.
-priv fn with_corners(ids: [u64], open: Set<Edge>, candidates: [u64], points: [solid.Vec3]) -> Vec<u64> {
+/// Corners by cells of `size`, for finding those near a line fast: `cells` has the last one in
+/// each cell, and `earlier` the one before it, by its place in `ids`.
+priv struct Near { size: f64, ids: Vec<u64>, earlier: Vec<Option<u64>>, cells: Map<Cell, u64> }
+
+priv fn near_cell(p: solid.Vec3, size: f64) -> Cell {
+    let cell: fn(f64, f64) -> i64 = { v, s => std.num.clamp(std.f64.floor(v / s).to_i64(), -1_000_000_000_000_000, 1_000_000_000_000_000) }
+    Cell { x: cell(p.x, size), y: cell(p.y, size), z: cell(p.z, size) }
+}
+
+/// The ends of the unmatched edges, in cells as large as those edges are long on average.
+priv fn near_of(open: Set<Edge>, ends: [u64], points: [solid.Vec3]) -> Near {
+    let total = 0.0
+    for e in open.items_view() { total += points[e.to].minus(points[e.from]).length() }
+    let size = std.f64.max(total / std.num.max(open.len(), 1).to_f64(), WELD * 4.0)
+    let n = Near { size, ids: ends.to_vec(), earlier: [], cells: Map.new() }
+    for i in 0..n.ids.len() {
+        let home = near_cell(points[n.ids[i]], size)
+        n.earlier.push(n.cells.lookup(home))
+        n.cells.insert(home, i)
+    }
+    n
+}
+
+/// `ids` with the corners of `near` that lie on its unmatched edges put in their place.
+priv fn with_corners(ids: [u64], open: Set<Edge>, near: Near, points: [solid.Vec3]) -> Vec<u64> {
     let out: Vec<u64> = []
     for i in 0..ids.len() {
         let (a, b) = (ids[i], ids[(i + 1) % ids.len()])
@@ -86,14 +109,28 @@ priv fn with_corners(ids: [u64], open: Set<Edge>, candidates: [u64], points: [so
         let size = along.length()
         let dir = along.times(1.0 / size)
         let found: Vec<(f64, u64)> = []
-        for c in candidates {
-            if c == a || c == b { continue }
-            let to = points[c].minus(start)
-            let at = to.dot(dir)
-            if at > 0.0 && at < size && to.minus(dir.times(at)).length() < WELD { found.push((at, c)) }
+        // Every corner within the weld of the edge is in a cell next to that of a place on it.
+        let steps = std.f64.min(std.f64.ceil(size / near.size * 2.0), 1.0e9).to_u64()
+        for k in 0..=steps {
+            let home = near_cell(start.plus(along.times(k.to_f64() / std.num.max(steps, 1).to_f64())), near.size)
+            for dx in -1..=1i64 {
+                for dy in -1..=1i64 {
+                    for dz in -1..=1i64 {
+                        let next = near.cells.lookup(Cell { x: home.x + dx, y: home.y + dy, z: home.z + dz })
+                        while next is .Some(j) {
+                            next = near.earlier[j]
+                            let c = near.ids[j]
+                            if c == a || c == b { continue }
+                            let to = points[c].minus(start)
+                            let at = to.dot(dir)
+                            if at > 0.0 && at < size && to.minus(dir.times(at)).length() < WELD { found.push((at, c)) }
+                        }
+                    }
+                }
+            }
         }
-        found.sort_by { x, y => if x.0 < y.0 { Ordering.Less } else if x.0 > y.0 { Ordering.Greater } else { Ordering.Equal } }
-        for (_, c) in found { out.push(c) }
+        found.sort_by { x, y => if x.0 < y.0 { Ordering.Less } else if x.0 > y.0 { Ordering.Greater } else { x.1.cmp(y.1) } }
+        for k in 0..found.len() { if k == 0 || found[k].1 != found[k - 1].1 { out.push(found[k].1) } }
     }
     out
 }
@@ -168,9 +205,10 @@ pub fn solid.Solid.triangles(s: solid.Solid) -> Vec<[solid.Vec3; 3]> {
         let _ = ends.insert(e.from)
         let _ = ends.insert(e.to)
     }
+    let near = near_of(open, ends.items_view(), corners.points)
     let out: Vec<[u64; 3]> = []
     for ids in loops {
-        let full = unfolded(with_corners(ids, open, ends.items_view(), corners.points))
+        let full = unfolded(with_corners(ids, open, near, corners.points))
         let n = full.len()
         if n < 3 { continue }
         if n == ids.len() {

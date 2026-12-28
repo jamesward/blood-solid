@@ -127,3 +127,34 @@ test "corners in one cell are all found again" {
     assert corner_at(mut c, a) == 0 && corner_at(mut c, b) == 1
     assert corner_at(mut c, a) == 0 && corner_at(mut c, b) == 1
 }
+
+test "an outline that crosses itself is pulled up as a sketch would be, and a star isn't taken for convex" {
+    let bow = seen(solid.extrude([(3.0, 4.0), (1.0, 9.0), (2.0, 5.0), (4.0, 1.0), (2.0, 2.0)], 1.0))
+    assert bow.closed && near(bow.volume, plate(solid.polygon([(3.0, 4.0), (1.0, 9.0), (2.0, 5.0), (4.0, 1.0), (2.0, 2.0)])).volume, 0.0001)
+    let star: Vec<(f64, f64)> = []
+    for i in 0..5u64 {
+        let (s, c) = std.f64.sin_cos(2.0 * std.f64.PI * (i * 2).to_f64() / 5.0)
+        star.push((10.0 * c, 10.0 * s))
+    }
+    let s = seen(solid.extrude(star, 2.0))
+    assert s.closed && near(s.volume, plate(solid.polygon(star)).volume * 2.0, 0.001)
+}
+
+@timeout(ms: 20000)
+test "many solids that overlap are joined in time" {
+    let balls = seen(solid.union_all([solid.sphere(10.0).translate(i.to_f64() * 0.5, 0.0, 0.0) for i in 0..4u64]))
+    assert balls.closed && near(balls.size.x, 21.5, 0.01)
+    let rods = seen(solid.cylinder(5.0, 10.0).row(400, 1.0, 0.0, 0.0))
+    assert rods.closed && near(rods.size.x, 409.0, 0.01)
+    let apart = seen(solid.cylinder(1.0, 1.0).row(1_000, 3.0, 0.0, 0.0))
+    assert apart.closed && near(apart.volume, 1_000.0 * seen(solid.cylinder(1.0, 1.0)).volume, 0.01)
+}
+
+@timeout(ms: 8000)
+test "angles that aren't numbers don't turn, and corners that aren't numbers are left out" {
+    let p = solid.prism(10_000, 10.0, 10.0)
+    let turned = p.rotate_z(std.f64.INFINITY).rotate_x(std.f64.NAN)
+    assert seen(turned).closed && turned.triangles().len() == p.triangles().len()
+    assert solid.block(1.0, 1.0, 1.0).translate(std.f64.NAN, 0.0, 0.0).triangles().is_empty()
+    assert solid.rect(2.0, 2.0).rotate(std.f64.INFINITY).bounds() == solid.rect(2.0, 2.0).bounds()
+}

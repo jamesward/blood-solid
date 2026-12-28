@@ -2,40 +2,41 @@
 namespace flat
 
 /// Triangles that cover the region, counterclockwise, with no corners but the region's own.
+/// Points farther than `flat.FAR` count as moved in to it.
 pub fn flat.Region.triangles(r: flat.Region) -> Vec<[flat.Pt; 3]> {
     let out: Vec<[flat.Pt; 3]> = []
-    for island in r.islands() { clip_ears(ring_of(island), mut out) }
+    let held_ = flat.Region { loops: [[held(p) for p in l] for l in r.loops] }
+    for island in held_.islands() { clip_ears(ring_of(island), mut out) }
     out
 }
 
-/// Above zero for a corner that turns left.
-priv fn bend(ring: [flat.Pt], i: u64) -> i64 { flat.turn(ring[(i + ring.len() - 1) % ring.len()], ring[i], ring[(i + 1) % ring.len()]) }
+/// Whether the way from corner `p`, between `a` before it and `b` after it, to `to` starts out
+/// inside.
+priv fn starts_inside(a: flat.Pt, p: flat.Pt, b: flat.Pt, to: flat.Pt) -> bool {
+    if turn_of(a, p, b) > 0 { turn_of(p, b, to) > 0 && turn_of(p, to, a) > 0 } else { !(turn_of(p, a, to) >= 0 && turn_of(p, to, b) >= 0) }
+}
 
-/// Whether the way from corner `i` of `ring` to `to` starts out inside it.
-priv fn starts_inside(ring: [flat.Pt], i: u64, to: flat.Pt) -> bool {
-    let (a, p, b) = (ring[(i + ring.len() - 1) % ring.len()], ring[i], ring[(i + 1) % ring.len()])
-    if bend(ring, i) > 0 { flat.turn(p, b, to) > 0 && flat.turn(p, to, a) > 0 } else { !(flat.turn(p, a, to) >= 0 && flat.turn(p, to, b) >= 0) }
+/// Whether the edge from `p` to `q` is in the way from `a` to `b`, which may end on it.
+priv fn blocks(a: flat.Pt, b: flat.Pt, p: flat.Pt, q: flat.Pt) -> bool {
+    if p == a || p == b || q == a || q == b {
+        // An end in common: only a corner on the way is in the way.
+        for c in [p, q] { if c != a && c != b && on_way(a, b, c) { return true } }
+        return false
+    }
+    let (s, t) = (turn_of(a, b, p), turn_of(a, b, q))
+    let (u, v) = (turn_of(p, q, a), turn_of(p, q, b))
+    ((s >= 0 && t <= 0) || (s <= 0 && t >= 0)) && ((u >= 0 && v <= 0) || (u <= 0 && v >= 0)) && !(s == 0 && t == 0 && !on_way(a, b, p) && !on_way(a, b, q))
 }
 
 /// Whether the way from `a` to `b` meets no edge of `ring` but at its own ends.
 priv fn is_clear(ring: [flat.Pt], a: flat.Pt, b: flat.Pt) -> bool {
-    for i in 0..ring.len() {
-        let (p, q) = (ring[i], ring[(i + 1) % ring.len()])
-        if p == a || p == b || q == a || q == b {
-            // An end in common: only a corner on the way is in the way.
-            for c in [p, q] { if c != a && c != b && on_way(a, b, c) { return false } }
-            continue
-        }
-        let (s, t) = (flat.turn(a, b, p), flat.turn(a, b, q))
-        let (u, v) = (flat.turn(p, q, a), flat.turn(p, q, b))
-        if ((s >= 0 && t <= 0) || (s <= 0 && t >= 0)) && ((u >= 0 && v <= 0) || (u <= 0 && v >= 0)) && !(s == 0 && t == 0 && !on_way(a, b, p) && !on_way(a, b, q)) { return false }
-    }
+    for i in 0..ring.len() { if blocks(a, b, ring[i], ring[(i + 1) % ring.len()]) { return false } }
     true
 }
 
 /// Whether `c` is exactly on the way from `a` to `b`.
 priv fn on_way(a: flat.Pt, b: flat.Pt, c: flat.Pt) -> bool {
-    flat.turn(a, b, c) == 0 && (c.x - a.x) * (c.x - b.x) + (c.y - a.y) * (c.y - b.y) < 0
+    turn_of(a, b, c) == 0 && (c.x - a.x) * (c.x - b.x) + (c.y - a.y) * (c.y - b.y) < 0
 }
 
 /// The corner farthest to the right.
@@ -45,63 +46,254 @@ priv fn rightmost(l: [flat.Pt]) -> u64 {
     best
 }
 
-/// An island's outline and holes as one ring, which goes to each hole and back on the same way.
-priv fn ring_of(island: flat.Region) -> Vec<flat.Pt> {
-    let ring = island.loops[0].clone()
-    let holes: Vec<Vec<flat.Pt>> = [l.clone() for l in island.loops[1..]]
-    // From a hole's rightmost corner, once those farther right are part of the ring, some
-    // corner of the ring is always in sight.
-    holes.sort_by { g, h => h[rightmost(h)].cmp(g[rightmost(g)]) }
-    for k in 0..holes.len() {
-        let hole = holes[k]
-        let from = rightmost(hole)
-        let m = hole[from]
-        let near: Vec<(f64, u64)> = [(flat.apart(m, ring[i]), i) for i in 0..ring.len()]
-        near.sort_by { p, q => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else { p.1.cmp(q.1) } }
-        for (_, i) in near {
-            if !(ring[i] == m || (starts_inside(ring, i, m) && is_clear(ring, ring[i], m) && (holes[k..].all { h => is_clear(h, ring[i], m) }))) { continue }
-            let next: Vec<flat.Pt> = Vec.with_capacity(ring.len() + hole.len() + 2)
-            for p in ring[..i + 1] { next.push(p) }
-            for j in 0..hole.len() + 1 { next.push(hole[(from + j) % hole.len()]) }
-            for p in ring[i..] { next.push(p) }
-            ring = next
-            break
-        }
+priv fn gap(a: i64, b: i64) -> i64 { if a > b { a - b } else { b - a } }
+
+/// The first key in `keys` that isn't below `key`.
+priv fn first_key(keys: [u64], key: u64) -> u64 {
+    let (low, high) = (0u64, keys.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if keys[mid] < key { low = mid + 1 } else { high = mid }
     }
-    ring
+    low
 }
 
-/// Whether a corner of the ring other than those at `a`, `b` and `c` is in their triangle.
-priv fn is_ear(ring: [flat.Pt], a: flat.Pt, b: flat.Pt, c: flat.Pt) -> bool {
-    let (lo_x, hi_x) = (std.num.min(a.x, std.num.min(b.x, c.x)), std.num.max(a.x, std.num.max(b.x, c.x)))
-    for p in ring {
-        if p.x < lo_x || p.x > hi_x || p == a || p == b || p == c { continue }
-        if flat.turn(a, b, p) >= 0 && flat.turn(b, c, p) >= 0 && flat.turn(c, a, p) >= 0 { return false }
+/// An island's outline with the holes that are joined to it so far, as corners each with the
+/// next and the one before, and cells of `g` with the edges of the ring, each by the corner it
+/// starts at, and its corners.
+priv struct Joined {
+    pts: Vec<flat.Pt>
+    next: Vec<u64>
+    back: Vec<u64>
+    g: Grid
+    edges: Vec<Vec<u64>>
+    corners: Vec<Vec<u64>>
+}
+
+priv fn add_edge(mut j: Joined, u: u64, mut cells: Vec<u64>) {
+    cells.clear()
+    cells_of(j.g, Seg { a: j.pts[u], b: j.pts[j.next[u]] }, mut cells)
+    for c in cells { j.edges[c].push(u) }
+    j.corners[cell_of(j.g, j.pts[u])].push(u)
+}
+
+/// Whether the way from `a` to `b` meets no edge of the ring but at its own ends.
+priv fn clear_in(j: Joined, a: flat.Pt, b: flat.Pt, mut cells: Vec<u64>) -> bool {
+    cells.clear()
+    cells_of(j.g, Seg { a, b }, mut cells)
+    for c in cells {
+        // A corner whose edge has changed may be in a cell that its edge isn't: no matter.
+        for u in j.edges[c] { if blocks(a, b, j.pts[u], j.pts[j.next[u]]) { return false } }
     }
     true
 }
 
-priv fn clip_ears(move ring: Vec<flat.Pt>, mut out: Vec<[flat.Pt; 3]>) {
+/// Corners of the ring that the way from `m` to the right may go to first: the nearer end of
+/// the first edge that a level line from `m` meets, and before it the corners in the triangle
+/// between `m`, that place and that end, the one nearest to the line first. Each is checked.
+priv fn in_sight(j: Joined, m: flat.Pt) -> Vec<u64> {
+    let (best, at) = (std.f64.INFINITY, NONE)
+    let row = row_of(j.g, m.y)
+    for c in column_of(j.g, m.x)..j.g.columns {
+        if best < (j.g.x0 + c * j.g.w).to_f64() { break }
+        for u in j.edges[(row * j.g.columns + c).to_u64()] {
+            let (p, q) = (j.pts[u], j.pts[j.next[u]])
+            if (p.y > m.y) == (q.y > m.y) && p.y != m.y && q.y != m.y { continue }
+            let x = if p.y == q.y { std.f64.min(p.x.to_f64(), q.x.to_f64()) } else { p.x.to_f64() + (q.x - p.x).to_f64() * (m.y - p.y).to_f64() / (q.y - p.y).to_f64() }
+            if x >= m.x.to_f64() && x < best {
+                best = x
+                at = if p.x > q.x { u } else if q.x > p.x { j.next[u] } else if gap(p.y, m.y) <= gap(q.y, m.y) { u } else { j.next[u] }
+            }
+        }
+    }
+    if at == NONE { return [] }
+    let end = j.pts[at]
+    let inner: Vec<(f64, u64)> = []
+    let (lo, hi) = (std.num.min(m.y, end.y), std.num.max(m.y, end.y))
+    let right = std.num.min(std.f64.ceil(best).to_i64(), flat.FAR)
+    if end.y != m.y {
+        for row in row_of(j.g, lo)..=row_of(j.g, hi) {
+            for c in column_of(j.g, m.x)..=column_of(j.g, right) {
+                for i in j.corners[(row * j.g.columns + c).to_u64()] {
+                    let p = j.pts[i]
+                    if i == at || p.y < lo || p.y > hi || p.x < m.x || p == m { continue }
+                    // On the line's side of the way to `end`, and on `m`'s side of the edge.
+                    let toward = turn_of(m, end, p)
+                    if (end.y > m.y && toward >= 0) || (end.y < m.y && toward <= 0) { continue }
+                    let side = (end.x.to_f64() - best) * (p.y - m.y).to_f64() - (end.y - m.y).to_f64() * (p.x.to_f64() - best)
+                    if side * (end.y - m.y).to_f64() < -0.5 { continue }
+                    inner.push((std.f64.atan2(gap(p.y, m.y).to_f64(), (p.x - m.x).to_f64()), i))
+                }
+            }
+        }
+    }
+    inner.sort_by { p, q => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else { p.1.cmp(q.1) } }
+    let out = [inner[i].1 for i in 0..std.num.min(inner.len(), 16)]
+    out.push(at)
+    out
+}
+
+/// Whether the way from corner `i` of the ring to hole `k`'s rightmost corner `m` is inside and
+/// clear. The holes after `k` are left of `m`, and only touch a way to the right.
+priv fn fits(j: Joined, holes: [Vec<flat.Pt>], rights: [i64], k: u64, i: u64, m: flat.Pt, mut cells: Vec<u64>) -> bool {
+    let p = j.pts[i]
+    if p == m { return true }
+    if !starts_inside(j.pts[j.back[i]], p, j.pts[j.next[i]], m) || !clear_in(j, p, m, mut cells) || !is_clear(holes[k], p, m) { return false }
+    for h in k + 1..holes.len() {
+        if rights[h] < m.x { break }
+        if !is_clear(holes[h], p, m) { return false }
+    }
+    true
+}
+
+/// The corners of the ring in order, from the first of the outline.
+priv fn ring_points(j: Joined) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let at = j.next[0]
+    while at != 0 {
+        out.push(at)
+        at = j.next[at]
+    }
+    out
+}
+
+/// An island's outline and holes as one ring, which goes to each hole and back on the same way.
+priv fn ring_of(island: flat.Region) -> Vec<flat.Pt> {
+    let outer = island.loops[0]
+    let holes: Vec<Vec<flat.Pt>> = [l.clone() for l in island.loops[1..]]
+    if holes.is_empty() { return outer.clone() }
+    // From a hole's rightmost corner, once those farther right are part of the ring, some
+    // corner of the ring is always in sight.
+    holes.sort_by { g, h => h[rightmost(h)].cmp(g[rightmost(g)]) }
+    let rights = [h[rightmost(h)].x for h in holes]
+    let total = outer.len()
+    for h in holes { total += h.len() + 2 }
+    let (lo, hi) = box_of(outer)
+    for h in holes {
+        let (l, r) = box_of(h)
+        lo = flat.pt(std.num.min(lo.x, l.x), std.num.min(lo.y, l.y))
+        hi = flat.pt(std.num.max(hi.x, r.x), std.num.max(hi.y, r.y))
+    }
+    let (wide, high) = ((hi.x - lo.x + 1).to_f64(), (hi.y - lo.y + 1).to_f64())
+    let side = std.f64.ceil(std.f64.max(std.f64.max(std.f64.sqrt(wide * high / total.to_f64()), std.f64.max(wide, high) / total.to_f64()), 1.0)).to_i64()
+    let g = Grid { x0: lo.x, y0: lo.y, w: side, h: side, columns: (hi.x - lo.x) / side + 1, rows: (hi.y - lo.y) / side + 1, keys: [] }
+    let cells = (g.columns * g.rows).to_u64()
+    let n = outer.len()
+    let j = Joined { pts: outer.clone(), next: [(i + 1) % n for i in 0..n], back: [(i + n - 1) % n for i in 0..n], g, edges: Vec.filled(cells, []), corners: Vec.filled(cells, []) }
+    let scratch: Vec<u64> = []
+    for u in 0..n { add_edge(mut j, u, mut scratch) }
+    for k in 0..holes.len() {
+        let hole = holes[k]
+        let from = rightmost(hole)
+        let m = hole[from]
+        let found: Option<u64> = .None
+        for i in in_sight(j, m) {
+            if fits(j, holes, rights, k, i, m, mut scratch) {
+                found = .Some(i)
+                break
+            }
+        }
+        if found.is_none() {
+            // Rounding can hide them all: then any corner in sight, the nearest first.
+            let order = ring_points(j)
+            let ring = [j.pts[u] for u in order]
+            let near: Vec<(f64, u64)> = [(flat.apart(m, ring[i]), i) for i in 0..ring.len()]
+            near.sort_by { p, q => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else { p.1.cmp(q.1) } }
+            for (_, i) in near {
+                let u = order[i]
+                if ring[i] == m || (starts_inside(j.pts[j.back[u]], ring[i], j.pts[j.next[u]], m) && is_clear(ring, ring[i], m) && (holes[k..].all { h => is_clear(h, ring[i], m) })) {
+                    found = .Some(u)
+                    break
+                }
+            }
+        }
+        let .Some(i) = found else { continue }
+        // From `i` to the hole, around it, and back to a copy of `i`.
+        let base = j.pts.len()
+        let size = hole.len()
+        for t in 0..size {
+            j.pts.push(hole[(from + t) % size])
+            j.next.push(base + t + 1)
+            j.back.push(if t == 0 { i } else { base + t - 1 })
+        }
+        let (back_m, back_i, after) = (base + size, base + size + 1, j.next[i])
+        j.pts.push(m)
+        j.next.push(back_i)
+        j.back.push(base + size - 1)
+        j.pts.push(j.pts[i])
+        j.next.push(after)
+        j.back.push(back_m)
+        j.back[after] = back_i
+        j.next[i] = base
+        for u in [i, back_m, back_i] { add_edge(mut j, u, mut scratch) }
+        for t in 0..size { add_edge(mut j, base + t, mut scratch) }
+    }
+    [j.pts[u] for u in ring_points(j)]
+}
+
+/// The corners of a ring in cells, for finding those in a triangle fast: as in `Grid`, with
+/// corners for pieces.
+priv fn corner_grid(ring: [flat.Pt]) -> Grid {
+    let (lo, hi) = box_of(ring)
+    let (wide, high) = ((hi.x - lo.x + 1).to_f64(), (hi.y - lo.y + 1).to_f64())
+    let side = std.f64.ceil(std.f64.max(std.f64.sqrt(wide * high / ring.len().to_f64()), 1.0)).to_i64()
+    let g = Grid { x0: lo.x, y0: lo.y, w: side, h: side, columns: (hi.x - lo.x) / side + 1, rows: (hi.y - lo.y) / side + 1, keys: Vec.with_capacity(ring.len()) }
+    for i in 0..ring.len() { g.keys.push(cell_of(g, ring[i]) * SHIFT + i) }
+    g.keys.sort()
+    g
+}
+
+/// Whether no corner of the ring that is left, other than those at `a`, `b` and `c`, is in
+/// their triangle.
+priv fn is_ear(ring: [flat.Pt], g: Grid, left: [bool], a: flat.Pt, b: flat.Pt, c: flat.Pt) -> bool {
+    let (lo_x, hi_x) = (std.num.min(a.x, std.num.min(b.x, c.x)), std.num.max(a.x, std.num.max(b.x, c.x)))
+    let (lo_y, hi_y) = (std.num.min(a.y, std.num.min(b.y, c.y)), std.num.max(a.y, std.num.max(b.y, c.y)))
+    let (c0, c1) = (column_of(g, lo_x), column_of(g, hi_x))
+    for row in row_of(g, lo_y)..=row_of(g, hi_y) {
+        let at = first_key(g.keys, (row * g.columns + c0).to_u64() * SHIFT)
+        let end = (row * g.columns + c1 + 1).to_u64() * SHIFT
+        while at < g.keys.len() && g.keys[at] < end {
+            let i = g.keys[at] % SHIFT
+            at += 1
+            let p = ring[i]
+            if !left[i] || p.x < lo_x || p.x > hi_x || p.y < lo_y || p.y > hi_y || p == a || p == b || p == c { continue }
+            if turn_of(a, b, p) >= 0 && turn_of(b, c, p) >= 0 && turn_of(c, a, p) >= 0 { return false }
+        }
+    }
+    true
+}
+
+priv fn clip_ears(ring: [flat.Pt], mut out: Vec<[flat.Pt; 3]>) {
+    if ring.len() < 3 { return }
+    let g = corner_grid(ring)
+    let n0 = ring.len()
+    let left: Vec<bool> = Vec.filled(n0, true)
+    let next = [(i + 1) % n0 for i in 0..n0]
+    let back = [(i + n0 - 1) % n0 for i in 0..n0]
+    let n = n0
     let at: u64 = 0
     // How many corners in a row weren't ears.
     let idle: u64 = 0
-    while ring.len() > 3 {
-        let n = ring.len()
-        let i = at % n
-        let (a, b, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n])
-        let size = flat.turn(a, b, c)
+    while n > 3 {
+        let (i, c) = (at, next[at])
+        let a = back[i]
+        let size = turn_of(ring[a], ring[i], ring[c])
         // When rounding has left no ear at all, any corner that turns left has to do.
-        if size == 0 || (size > 0 && (idle > n || is_ear(ring, a, b, c))) {
-            if size > 0 { out.push([a, b, c]) }
-            let _ = ring.remove(i) ?? b
+        if size == 0 || (size > 0 && (idle > n || is_ear(ring, g, left, ring[a], ring[i], ring[c]))) {
+            if size > 0 { out.push([ring[a], ring[i], ring[c]]) }
+            left[i] = false
+            next[a] = c
+            back[c] = a
+            n -= 1
             idle = 0
             // Skipping one makes rounder triangles than a fan.
-            at = i + 1
+            at = next[c]
             continue
         }
         idle += 1
-        at = i + 1
+        at = c
         if idle > 2 * n { return }
     }
-    if ring.len() == 3 && flat.turn(ring[0], ring[1], ring[2]) > 0 { out.push([ring[0], ring[1], ring[2]]) }
+    let (a, c) = (back[at], next[at])
+    if turn_of(ring[a], ring[at], ring[c]) > 0 { out.push([ring[a], ring[at], ring[c]]) }
 }

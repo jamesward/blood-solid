@@ -62,8 +62,10 @@ pub fn solid.Solid.translate(s: solid.Solid, x: f64, y: f64, z: f64) -> solid.So
     mapped(s, false) { p => solid.vec3(p.x + x, p.y + y, p.z + z) }
 }
 
-/// The sine and cosine of an angle in degrees, exact at quarter turns.
+/// The sine and cosine of an angle in degrees, exact at quarter turns. An angle that isn't a
+/// number, or is infinite, doesn't turn.
 priv fn turn(degrees: f64) -> (f64, f64) {
+    if !std.f64.is_finite(degrees) { return (0.0, 1.0) }
     let d = std.f64.rem_euclid(degrees, 360.0)
     if d == 0.0 { (0.0, 1.0) } else if d == 90.0 { (1.0, 0.0) } else if d == 180.0 { (0.0, -1.0) } else if d == 270.0 { (-1.0, 0.0) } else { std.f64.sin_cos(d * std.f64.PI / 180.0) }
 }
@@ -86,9 +88,10 @@ pub fn solid.Solid.rotate_z(s: solid.Solid, degrees: f64) -> solid.Solid {
     mapped(s, false) { p => solid.vec3(p.x * cos - p.y * sin, p.x * sin + p.y * cos, p.z) }
 }
 
-/// Stretches about the origin. Factors must be above zero; to mirror, use `mirror_x` and co.
-pub fn solid.Solid.scale(s: solid.Solid, x: f64, y: f64, z: f64) -> solid.Solid
-    requires x > 0.0 && y > 0.0 && z > 0.0 {
+/// Stretches about the origin. Factors must be above zero, or nothing is left; to mirror, use
+/// `mirror_x` and co.
+pub fn solid.Solid.scale(s: solid.Solid, x: f64, y: f64, z: f64) -> solid.Solid {
+    if !(x > 0.0 && y > 0.0 && z > 0.0) { return solid.empty() }
     mapped(s, false) { p => solid.vec3(p.x * x, p.y * y, p.z * z) }
 }
 
@@ -105,10 +108,22 @@ pub fn solid.Solid.on_bed(s: solid.Solid) -> solid.Solid {
     s.translate(0.0, 0.0, -lo.z)
 }
 
-/// `count` of it, evenly around the Z axis, the first where it is.
-pub fn solid.Solid.around(s: solid.Solid, count: u64) -> solid.Solid
-    requires count >= 1 && count <= 1_000 { solid.union_all([s.rotate_z(360.0 * i.to_f64() / count.to_f64()) for i in 0..count]) }
+/// The most faces that one shape is made of before it's combined: counts and steps that would
+/// make more are lowered.
+pub const solid.FACES: u64 = 1_000_000
 
-/// `count` of it in a row, each `x`, `y` and `z` farther than the one before.
-pub fn solid.Solid.row(s: solid.Solid, count: u64, x: f64, y: f64, z: f64) -> solid.Solid
-    requires count >= 1 && count <= 1_000 { solid.union_all([s.translate(x * i.to_f64(), y * i.to_f64(), z * i.to_f64()) for i in 0..count]) }
+/// At most `count` and 1,000 copies of `s`, and no more than have `solid.FACES` in all.
+priv fn copies(s: solid.Solid, count: u64) -> u64 { std.num.min(std.num.min(count, 1_000), std.num.max(solid.FACES / std.num.max(s.faces.len(), 1), 1)) }
+
+/// `count` of it, evenly around the Z axis, the first where it is: at most 1,000, and fewer when
+/// they would have more than `solid.FACES` faces.
+pub fn solid.Solid.around(s: solid.Solid, count: u64) -> solid.Solid {
+    let n = copies(s, count)
+    solid.union_all([s.rotate_z(360.0 * i.to_f64() / n.to_f64()) for i in 0..n])
+}
+
+/// `count` of it in a row, each `x`, `y` and `z` farther than the one before: at most 1,000,
+/// and fewer when they would have more than `solid.FACES` faces.
+pub fn solid.Solid.row(s: solid.Solid, count: u64, x: f64, y: f64, z: f64) -> solid.Solid {
+    solid.union_all([s.translate(x * i.to_f64(), y * i.to_f64(), z * i.to_f64()) for i in 0..copies(s, count)])
+}

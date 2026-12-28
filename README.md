@@ -31,7 +31,13 @@ pub fn readme.part() -> std.bytes.Bytes {
 ```
 
 Lengths are millimetres and angles are degrees. Z is up, and shapes stand on z = 0.
-`blood map 'solid.*' --docs` lists every function.
+`blood map 'solid.*' --docs` lists every function. Sizes that make no shape give an empty one,
+and counts out of range are clamped, so a model never traps on a number.
+
+Operations on `flat` regions each do a bounded amount of work, `flat.WORK`, and trap past it.
+A program that takes shapes from anyone can use the ones that end in `_within`, such as
+`flat.resolve_within` and `Region.offset_within`: they take a `flat.Work` that a whole job
+shares, and fail with `flat.TooLarge` when it runs out.
 
 To turn a part into G-code, see [bloodletter](https://github.com/jamesward/bloodletter).
 

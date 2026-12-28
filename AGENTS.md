@@ -37,9 +37,12 @@ Files, outlines, text and numbers may come from anyone. Keep these when changing
 - `stl.decode` allocates only after the triangle count matches the file's length.
 - What grows with the square of the input has a budget or a search: `HOLLOW_LOOKS` (`stl.parts`), `LOOKS` and `MEASURES` (`stl.closest`), and the sorted search in `threemf`'s `joined`. The `@timeout` tests hold them.
 - `threemf` writes at most `NAME` characters of the name, and no triangle with a corner that isn't a number.
-- `flat.resolve` and `Region.offset` hold coordinates and distances within `flat.FAR`; `ARC_STEPS` caps an arc.
-- Counts of teeth, copies, sides, steps and rows have upper limits (`requires`, or a clamp).
-- These limits don't bound the whole cost: a program that runs untrusted models still needs limits of its own on input size, time and memory.
+- `flat.resolve` and `Region.offset` hold coordinates and distances within `flat.FAR`; `ARC_STEPS` caps an arc. `flat.turn`, `twice_area`, `contains` and `triangles` hold points too, and `twice_area` wraps.
+- `flat.resolve` finds crossings in a grid of cells no smaller than the average piece (`gridded`), and counts windings with a sweep (`windings`), so pieces side by side cost about n log n. Crossings themselves can't be avoided: every operation on regions has a budget of work. Those ending in `_within` take a `flat.Work` and fail with `flat.TooLarge`; the others get `flat.WORK` each and trap past it. Programs that take outlines from anyone use the `_within` ones.
+- An offset that needs more than `TRY` is done in two halves, since the first takes rags away.
+- `triangles` bridges holes by a ray cast through cells and finds ears in cells.
+- In `solid`, sizes that aren't above 0 make nothing and counts are clamped: nothing traps on a number. `solid.FACES` lowers counts and steps whose product would make more faces, and `solid.TEXT` caps text. `union_all` joins neighbours first, and solids whose boxes are apart aren't cut. Faces with a corner that isn't a number are left out.
+- These limits don't bound the whole cost: a program that runs untrusted models still needs limits of its own on input size, time and memory. Booleans of many solids that overlap closely are still slow.
 
 ## Maintenance routine
 

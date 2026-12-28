@@ -21,9 +21,9 @@ priv fn sketched(loops: [Vec<flat.Pt>]) -> solid.Sketch {
 }
 
 /// The area inside an outline of `(x, y)` points. It closes itself, may be concave or cross
-/// itself, and may run either way round.
-pub fn solid.polygon(points: [(f64, f64)]) -> solid.Sketch
-    requires points.len() >= 3 {
+/// itself, and may run either way round. Fewer than 3 points make nothing.
+pub fn solid.polygon(points: [(f64, f64)]) -> solid.Sketch {
+    if points.len() < 3 { return solid.no_sketch() }
     let line = [flat.pt(um(x), um(y)) for (x, y) in points]
     // Where it crosses itself, part of it runs the other way round.
     let back: Vec<flat.Pt> = [line[line.len() - 1 - i] for i in 0..line.len()]
@@ -40,16 +40,19 @@ priv fn wound(line: [flat.Pt]) -> flat.Region {
     flat.resolve(move edges, .Union)
 }
 
-/// A rectangle centred on the origin.
-pub fn solid.rect(width: f64, depth: f64) -> solid.Sketch
-    requires width > 0.0 && depth > 0.0 {
+/// A rectangle centred on the origin. Sizes that aren't above 0 make nothing, here and in the
+/// other sketches.
+pub fn solid.rect(width: f64, depth: f64) -> solid.Sketch {
+    if !(width > 0.0 && depth > 0.0) { return solid.no_sketch() }
     let (x, y) = (width / 2.0, depth / 2.0)
     solid.polygon([(-x, -y), (x, -y), (x, y), (-x, y)])
 }
 
 /// A disc centred on the origin.
-pub fn solid.circle(radius: f64) -> solid.Sketch
-    requires radius > 0.0 { solid.polygon(round_points(solid.sides_for(radius), radius)) }
+pub fn solid.circle(radius: f64) -> solid.Sketch {
+    if !(radius > 0.0) { return solid.no_sketch() }
+    solid.polygon(round_points(solid.sides_for(radius), radius))
+}
 
 /// A sketch with nothing in it: the start of a loop that adds parts with `union`.
 pub fn solid.no_sketch() -> solid.Sketch { solid.Sketch { area: flat.Region.none() } }
@@ -73,9 +76,11 @@ pub fn solid.Sketch.intersect(a: solid.Sketch, b: solid.Sketch) -> solid.Sketch 
 pub fn solid.Sketch.grow(s: solid.Sketch, distance: f64) -> solid.Sketch { solid.Sketch { area: s.area.offset(um(distance)) } }
 
 /// With every corner rounded, those that point inwards too. Parts narrower than twice the
-/// radius vanish.
-pub fn solid.Sketch.round(s: solid.Sketch, radius: f64) -> solid.Sketch
-    requires radius > 0.0 { s.grow(-radius).grow(radius * 2.0).grow(-radius) }
+/// radius vanish. A radius that isn't above 0 rounds nothing.
+pub fn solid.Sketch.round(s: solid.Sketch, radius: f64) -> solid.Sketch {
+    if !(radius > 0.0) { return s.clone() }
+    s.grow(-radius).grow(radius * 2.0).grow(-radius)
+}
 
 /// Every point through `f`. `mirrored` keeps the inside inside when `f` turns the plane over.
 priv fn redrawn(s: solid.Sketch, mirrored: bool, f: |f64, f64| -> (f64, f64)) -> solid.Sketch {
@@ -102,8 +107,11 @@ pub fn solid.Sketch.rotate(s: solid.Sketch, degrees: f64) -> solid.Sketch {
     redrawn(s, false) { x, y => (x * cos - y * sin, x * sin + y * cos) }
 }
 
-pub fn solid.Sketch.scale(s: solid.Sketch, x: f64, y: f64) -> solid.Sketch
-    requires x > 0.0 && y > 0.0 { redrawn(s, false) { px, py => (px * x, py * y) } }
+/// Stretches about the origin. Factors must be above zero, or nothing is left.
+pub fn solid.Sketch.scale(s: solid.Sketch, x: f64, y: f64) -> solid.Sketch {
+    if !(x > 0.0 && y > 0.0) { return solid.no_sketch() }
+    redrawn(s, false) { px, py => (px * x, py * y) }
+}
 
 /// Swaps left and right (x becomes -x).
 pub fn solid.Sketch.mirror_x(s: solid.Sketch) -> solid.Sketch { redrawn(s, true) { x, y => (-x, y) } }
@@ -111,8 +119,7 @@ pub fn solid.Sketch.mirror_x(s: solid.Sketch) -> solid.Sketch { redrawn(s, true)
 pub fn solid.Sketch.mirror_y(s: solid.Sketch) -> solid.Sketch { redrawn(s, true) { x, y => (x, -y) } }
 
 /// Pulled up from z = 0 to `height`.
-pub fn solid.Sketch.extrude(s: solid.Sketch, height: f64) -> solid.Solid
-    requires height > 0.0 { s.twist(height, 0.0, 1.0) }
+pub fn solid.Sketch.extrude(s: solid.Sketch, height: f64) -> solid.Solid { s.twist(height, 0.0, 1.0) }
 
 /// The sketch at one height: how large, and turned how far.
 @derive(Copy)
@@ -125,35 +132,40 @@ priv fn Level.between(l: Level, p: flat.Pt, q: flat.Pt, along: f64) -> solid.Vec
 }
 
 /// Pulled up to `height` while it turns by `degrees` about the Z axis and grows or shrinks to
-/// `top` times its size: a taper with 0 degrees, a twisted vase or a helical gear with 1.0.
-pub fn solid.Sketch.twist(s: solid.Sketch, height: f64, degrees: f64, top: f64) -> solid.Solid
-    requires height > 0.0 && top > 0.0 && degrees >= -30_000.0 && degrees <= 30_000.0 {
+/// `top` times its size: a taper with 0 degrees, a twisted vase or a helical gear with 1.0. It
+/// turns by 30,000 degrees at the most.
+pub fn solid.Sketch.twist(s: solid.Sketch, height: f64, degrees: f64, top: f64) -> solid.Solid {
+    if !(height > 0.0 && top > 0.0) { return solid.empty() }
+    let angle = if std.f64.is_finite(degrees) { std.f64.clamp(degrees, -30_000.0, 30_000.0) } else { 0.0 }
     // 3 degrees a step at the most.
-    let steps = std.f64.max(std.f64.ceil(std.f64.abs(degrees) / 3.0), 1.0).to_u64()
-    s.form(height, steps) { t => (1.0 + (top - 1.0) * t, degrees * t) }
+    let steps = std.f64.max(std.f64.ceil(std.f64.abs(angle) / 3.0), 1.0).to_u64()
+    s.form(height, steps) { t => (1.0 + (top - 1.0) * t, angle * t) }
 }
 
 /// Pulled up to `height` in `steps` steps, in a shape of its own: `shape` gets how far up it is,
-/// from 0.0 to 1.0, and returns how large the sketch is there and by how many degrees it's
-/// turned.
-pub fn solid.Sketch.form(s: solid.Sketch, height: f64, steps: u64, shape: |f64| -> (f64, f64)) -> solid.Solid
-    requires height > 0.0 && steps >= 1 && steps <= 10_000 {
+/// from 0.0 to 1.0, and returns how large the sketch is there, above 0, and by how many degrees
+/// it's turned. From 1 to 10,000 steps, and fewer when the sides would have more than
+/// `solid.FACES` faces.
+pub fn solid.Sketch.form(s: solid.Sketch, height: f64, steps: u64, shape: |f64| -> (f64, f64)) -> solid.Solid {
+    if !(height > 0.0) || s.is_empty() { return solid.empty() }
+    let n = steps_for(s.area, steps, 1)
     let levels: Vec<Level> = []
-    for k in 0..=steps { levels.push(level(height, k.to_f64() / steps.to_f64(), shape)) }
+    for k in 0..=n { levels.push(level(height, k.to_f64() / n.to_f64(), shape)) }
     let turns = turning(levels)
     let faces: Vec<Face> = []
     lid(s.area, levels[0], false, mut faces)
-    lid(s.area, levels[steps], true, mut faces)
+    lid(s.area, levels[n], true, mut faces)
     sides(s.area, levels, turns, false, mut faces)
     solid.Solid { faces }
 }
 
 /// Like `form`, but hollow and open at the top: a vase, a cup or a bowl, with a wall of `wall`
-/// where the size is 1.0, and a floor of `floor`.
-pub fn solid.Sketch.vessel(s: solid.Sketch, height: f64, steps: u64, wall: f64, floor: f64, shape: |f64| -> (f64, f64)) -> solid.Solid
-    requires height > 0.0 && steps >= 1 && steps <= 10_000 && wall > 0.0 && floor > 0.0 && floor < height {
+/// where the size is 1.0, and a floor of `floor`, lower than the height.
+pub fn solid.Sketch.vessel(s: solid.Sketch, height: f64, steps: u64, wall: f64, floor: f64, shape: |f64| -> (f64, f64)) -> solid.Solid {
+    if !(height > 0.0 && wall > 0.0 && floor > 0.0 && floor < height) || s.is_empty() { return solid.empty() }
+    let n = steps_for(s.area, steps, 2)
     let levels: Vec<Level> = []
-    for k in 0..=steps { levels.push(level(height, k.to_f64() / steps.to_f64(), shape)) }
+    for k in 0..=n { levels.push(level(height, k.to_f64() / n.to_f64(), shape)) }
     let turns = turning(levels)
     let inner = s.area.offset(-um(wall))
     let above: Vec<Level> = [level(height, floor / height, shape)]
@@ -161,15 +173,23 @@ pub fn solid.Sketch.vessel(s: solid.Sketch, height: f64, steps: u64, wall: f64, 
     let faces: Vec<Face> = []
     lid(s.area, levels[0], false, mut faces)
     lid(inner, above[0], true, mut faces)
-    lid(s.area.subtract(inner), levels[steps], true, mut faces)
+    lid(s.area.subtract(inner), levels[n], true, mut faces)
     sides(s.area, levels, turns, false, mut faces)
     sides(inner, above, turns, true, mut faces)
     solid.Solid { faces }
 }
 
+/// From 1 to 10,000 steps, and no more than keep `walls` sides of `area` within `solid.FACES`.
+priv fn steps_for(area: flat.Region, steps: u64, walls: u64) -> u64 {
+    let edges: u64 = 0
+    for l in area.loops { edges += l.len() }
+    std.num.clamp(std.num.min(steps, solid.FACES / std.num.max(4 * edges * walls, 1)), 1, 10_000)
+}
+
 priv fn level(height: f64, part: f64, shape: |f64| -> (f64, f64)) -> Level {
     let (size, degrees) = shape(part)
-    assert size > 0.0
+    // A size of 0 or less is taken as a speck, and one that isn't a number too.
+    let size = if size > 0.000001 { std.f64.min(size, 1_000_000.0) } else { 0.000001 }
     let (sin, cos) = turn(degrees)
     Level { size: size / 1_000.0, sin, cos, z: height * part }
 }
@@ -189,11 +209,18 @@ priv fn lid(area: flat.Region, at: Level, up: bool, mut faces: Vec<Face>) {
 
 /// The sides from level to level, seen from outside or, with `inward`, from inside.
 priv fn sides(area: flat.Region, levels: [Level], turns: bool, inward: bool, mut faces: Vec<Face>) {
+    // Turning bends the sides, so they come in small triangles, of about 3 mm, unless that
+    // would make more than `solid.FACES`.
+    let (edges, along): (u64, f64) = (0, 0.0)
+    for l in area.loops {
+        edges += l.len()
+        for i in 0..l.len() { along += flat.apart(l[i], l[(i + 1) % l.len()]) }
+    }
+    let piece = std.f64.max(3_000.0, along * 2.0 * levels.len().to_f64() / std.f64.max(solid.FACES.to_f64() - 2.0 * (edges * levels.len()).to_f64(), 1.0))
     for l in area.loops {
         for i in 0..l.len() {
             let (p, q) = (l[i], l[(i + 1) % l.len()])
-            // Turning bends the sides, so they come in small triangles.
-            let pieces = if turns { std.f64.ceil(flat.apart(p, q) / 3_000.0) } else { 1.0 }
+            let pieces = if turns { std.f64.ceil(flat.apart(p, q) / piece) } else { 1.0 }
             for m in 0..pieces.to_u64() {
                 let (from, to) = (m.to_f64() / pieces, (m + 1).to_f64() / pieces)
                 for k in 1..levels.len() {
@@ -214,7 +241,9 @@ priv fn sides(area: flat.Region, levels: [Level], turns: bool, inward: bool, mut
 pub fn solid.Sketch.revolve(s: solid.Sketch) -> solid.Solid {
     let right = solid.Sketch { area: s.area.intersect(solid.rect(20_000.0, 20_000.0).translate(10_000.0, 0.0).area) }
     if right.is_empty() { return solid.empty() }
-    let sides = solid.sides_for(right.bounds().1.0)
+    let points: u64 = 0
+    for l in right.area.loops { points += l.len() }
+    let sides = spun_sides(solid.sides_for(right.bounds().1.0), points)
     let faces: Vec<Face> = []
     for l in right.area.loops { spin([(p.x.to_f64() / 1_000.0, p.y.to_f64() / 1_000.0) for p in l], sides, mut faces) }
     solid.Solid { faces }
@@ -222,17 +251,22 @@ pub fn solid.Sketch.revolve(s: solid.Sketch) -> solid.Solid {
 
 /// A spur gear with `teeth` teeth, one of them pointing along +x. Gears of the same module mesh,
 /// with their axes `(teeth_a + teeth_b) * module / 2` apart. The flanks are involutes with a
-/// pressure angle of 20 degrees. There's 0.1 mm of play in it; `grow(-0.1)` adds 0.2.
-pub fn solid.gear(teeth: u64, module: f64) -> solid.Sketch
-    requires teeth >= 6 && teeth <= 1_000 && module > 0.0 { toothed(teeth, module, 1.25, 1.0, -0.05) }
+/// pressure angle of 20 degrees. There's 0.1 mm of play in it; `grow(-0.1)` adds 0.2. From 6 to
+/// 1,000 teeth.
+pub fn solid.gear(teeth: u64, module: f64) -> solid.Sketch {
+    if !(module > 0.0) { return solid.no_sketch() }
+    toothed(std.num.clamp(teeth, 6, 1_000), module, 1.25, 1.0, -0.05)
+}
 
 /// A ring with teeth inside and `rim` mm of material behind them, for a gear of `module` to run in, with
 /// their axes `(teeth - teeth_of_gear) * module / 2` apart. Its outer radius is
-/// `teeth * module / 2 + 1.25 * module + rim`. A gap between two teeth is at +x.
-pub fn solid.ring_gear(teeth: u64, module: f64, rim: f64) -> solid.Sketch
-    requires teeth >= 12 && teeth <= 1_000 && module > 0.0 && rim > 0.0 {
+/// `teeth * module / 2 + 1.25 * module + rim`. A gap between two teeth is at +x. From 12 to 1,000
+/// teeth.
+pub fn solid.ring_gear(teeth: u64, module: f64, rim: f64) -> solid.Sketch {
+    if !(module > 0.0 && rim > 0.0) { return solid.no_sketch() }
+    let n = std.num.clamp(teeth, 12, 1_000)
     // Its teeth are a little shorter than a rack's, to clear the roots of small gears.
-    solid.circle((teeth.to_f64() / 2.0 + 1.25) * module + rim).subtract(toothed(teeth, module, 0.8, 1.25, 0.05))
+    solid.circle((n.to_f64() / 2.0 + 1.25) * module + rim).subtract(toothed(n, module, 0.8, 1.25, 0.05))
 }
 
 /// The outline of teeth that reach `below` and `above` modules from the pitch circle, `play` mm
@@ -262,29 +296,37 @@ priv fn toothed(teeth: u64, module: f64, below: f64, above: f64, play: f64) -> s
     solid.polygon(out)
 }
 
-/// A line `width` wide through the points, with round ends and corners.
-pub fn solid.stroke(points: [(f64, f64)], width: f64) -> solid.Sketch
-    requires points.len() >= 2 && width > 0.0 {
+/// A line `width` wide through the points, with round ends and corners. Fewer than 2 points make
+/// nothing.
+pub fn solid.stroke(points: [(f64, f64)], width: f64) -> solid.Sketch {
+    if points.len() < 2 || !(width > 0.0) { return solid.no_sketch() }
     let out: Vec<Vec<flat.Pt>> = []
     let steps = std.num.max(solid.sides_for(width / 2.0) / 2, 4)
     for i in 1..points.len() { out.push(capsule(points[i - 1], points[i], width / 2.0, steps)) }
     sketched(out)
 }
 
-/// `count` of it, evenly around the origin, the first where it is.
-pub fn solid.Sketch.around(s: solid.Sketch, count: u64) -> solid.Sketch
-    requires count >= 1 && count <= 1_000 {
-    let out = s.clone()
-    for i in 1..count { out = out.union(s.rotate(360.0 * i.to_f64() / count.to_f64())) }
-    out
+/// `count` of it, evenly around the origin, the first where it is: at most 1,000.
+pub fn solid.Sketch.around(s: solid.Sketch, count: u64) -> solid.Sketch {
+    let n = std.num.min(count, 1_000)
+    all_of([if i == 0 { s.clone() } else { s.rotate(360.0 * i.to_f64() / n.to_f64()) } for i in 0..n])
 }
 
-/// `count` of it in a row, each `x` and `y` farther than the one before.
-pub fn solid.Sketch.row(s: solid.Sketch, count: u64, x: f64, y: f64) -> solid.Sketch
-    requires count >= 1 && count <= 1_000 {
-    let out = s.clone()
-    for i in 1..count { out = out.union(s.translate(x * i.to_f64(), y * i.to_f64())) }
-    out
+/// `count` of it in a row, each `x` and `y` farther than the one before: at most 1,000.
+pub fn solid.Sketch.row(s: solid.Sketch, count: u64, x: f64, y: f64) -> solid.Sketch {
+    all_of([if i == 0 { s.clone() } else { s.translate(x * i.to_f64(), y * i.to_f64()) } for i in 0..std.num.min(count, 1_000)])
+}
+
+/// All of `parts` as one, neighbours first, as in `solid.union_all`.
+priv fn all_of(parts: [solid.Sketch]) -> solid.Sketch {
+    if parts.is_empty() { return solid.no_sketch() }
+    let now = parts.to_vec()
+    while now.len() > 1 {
+        let next: Vec<solid.Sketch> = Vec.with_capacity(now.len() / 2 + 1)
+        for i in 0..(now.len() + 1) / 2 { next.push(if 2 * i + 1 < now.len() { now[2 * i].union(now[2 * i + 1]) } else { now[2 * i].clone() }) }
+        now = next
+    }
+    now[0].clone()
 }
 
 priv fn polar(r: f64, angle: f64) -> (f64, f64) { (r * std.f64.cos(angle), r * std.f64.sin(angle)) }
