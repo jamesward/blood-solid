@@ -764,7 +764,7 @@ priv fn moved_edges(r: flat.Region, distance: i64, mut work: flat.Work) -> Vec<f
 
 priv fn unit(a: flat.Pt, b: flat.Pt) -> (f64, f64) {
     let (x, y) = ((b.x - a.x).to_f64(), (b.y - a.y).to_f64())
-    let size = std.f64.sqrt(x * x + y * y)
+    let size = std.f64.hypot(x, y)
     (x / size, y / size)
 }
 
@@ -839,7 +839,7 @@ priv fn off_line(a: flat.Pt, b: flat.Pt, p: flat.Pt) -> f64 {
     let size = dx * dx + dy * dy
     let t = if size == 0.0 { 0.0 } else { std.f64.clamp((px * dx + py * dy) / size, 0.0, 1.0) }
     let (ex, ey) = (px - t * dx, py - t * dy)
-    std.f64.sqrt(ex * ex + ey * ey)
+    std.f64.hypot(ex, ey)
 }
 
 /// The parts of a region that aren't connected, each with its holes.
@@ -887,8 +887,7 @@ pub fn flat.Region.bounds(r: flat.Region) -> (flat.Pt, flat.Pt) {
 
 /// The distance between two points.
 pub fn flat.apart(a: flat.Pt, b: flat.Pt) -> f64 {
-    let (x, y) = ((b.x - a.x).to_f64(), (b.y - a.y).to_f64())
-    std.f64.sqrt(x * x + y * y)
+    std.f64.hypot((b.x - a.x).to_f64(), (b.y - a.y).to_f64())
 }
 
 /// How far `p` is from the nearest outline.

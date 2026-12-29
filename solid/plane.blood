@@ -1,0 +1,35 @@
+/// Planes. Points and directions are `math.DVec3`: lengths are millimetres and Z is up.
+namespace solid
+
+/// Points closer to a plane than this (in mm) are on it.
+pub const solid.EPSILON: f64 = 0.00001
+
+/// The points `p` where `normal · p == offset`. The normal points out of the solid.
+@derive(Copy)
+priv struct Plane {
+    normal: math.DVec3
+    offset: f64
+}
+
+priv fn flipped_plane(p: Plane) -> Plane { Plane { normal: p.normal.scale(-1.0), offset: -p.offset } }
+
+/// How far `v` is in front of the plane.
+priv fn above(p: Plane, v: math.DVec3) -> f64 { p.normal.dot(v) - p.offset }
+
+/// The plane of a polygon (Newell's method, which tolerates collinear points), or `None` when
+/// the polygon has no area.
+priv fn plane_of(points: [math.DVec3]) -> Option<Plane> {
+    let n = math.DVec3.new(0.0, 0.0, 0.0)
+    let sum = math.DVec3.new(0.0, 0.0, 0.0)
+    for i in 0..points.len() {
+        let a = points[i]
+        let b = points[(i + 1) % points.len()]
+        n = n.add(math.DVec3.new((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y)))
+        sum = sum.add(a)
+    }
+    let size = n.length()
+    // A face with a corner that isn't a number, or is infinitely far, is left out.
+    if points.len() < 3 || !(size >= 0.000000001) || !std.f64.is_finite(size) || !std.f64.is_finite(sum.x + sum.y + sum.z) { return .None }
+    let normal = n.scale(1.0 / size)
+    .Some(Plane { normal, offset: normal.dot(sum) / points.len().to_f64() })
+}

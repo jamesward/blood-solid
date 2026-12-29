@@ -22,16 +22,16 @@ pub fn solid.thread(diameter: f64, pitch: f64, length: f64) -> solid.Solid {
     let root = outer - 0.5413 * pitch
     let sides = std.num.clamp(solid.sides_for(outer), 24, 48)
     let rows = std.f64.ceil(length / pitch * 8.0).to_u64()
-    let at: Vec<Vec<solid.Vec3>> = []
+    let at: Vec<Vec<math.DVec3>> = []
     for j in 0..=rows {
         let z = length * j.to_f64() / rows.to_f64()
         let end = root + std.f64.min(z, length - z)
-        let ring: Vec<solid.Vec3> = []
+        let ring: Vec<math.DVec3> = []
         for i in 0..sides {
             let part = i.to_f64() / sides.to_f64()
             let (sin, cos) = turn(360.0 * part)
             let r = std.f64.min(thread_radius(outer, pitch, z / pitch - part), end)
-            ring.push(solid.vec3(r * cos, r * sin, z))
+            ring.push(math.DVec3.new(r * cos, r * sin, z))
         }
         at.push(ring)
     }
@@ -42,8 +42,8 @@ pub fn solid.thread(diameter: f64, pitch: f64, length: f64) -> solid.Solid {
             add_face(mut faces, [at[j][i], at[j][k], at[j + 1][k]])
             add_face(mut faces, [at[j][i], at[j + 1][k], at[j + 1][i]])
         }
-        add_face(mut faces, [solid.vec3(0.0, 0.0, 0.0), at[0][k], at[0][i]])
-        add_face(mut faces, [solid.vec3(0.0, 0.0, length), at[rows][i], at[rows][k]])
+        add_face(mut faces, [math.DVec3.new(0.0, 0.0, 0.0), at[0][k], at[0][i]])
+        add_face(mut faces, [math.DVec3.new(0.0, 0.0, length), at[rows][i], at[rows][k]])
     }
     solid.Solid { faces }
 }
@@ -59,14 +59,14 @@ pub fn solid.knurl(radius: f64, height: f64, count: u64, depth: f64) -> solid.So
     let half = std.f64.PI * radius / around.to_f64()
     let most = (solid.FACES / (2 * sides)).to_f64()
     let rows = std.f64.clamp(std.f64.round(height / half), 1.0, std.f64.min(2_000.0, most)).to_u64()
-    let at: Vec<Vec<solid.Vec3>> = []
+    let at: Vec<Vec<math.DVec3>> = []
     for j in 0..=rows {
-        let ring: Vec<solid.Vec3> = []
+        let ring: Vec<math.DVec3> = []
         for i in 0..sides {
             let (sin, cos) = turn(360.0 * i.to_f64() / sides.to_f64())
             // Tips and dips take turns, both ways. The ends are low, so that nothing sticks out.
             let r = if (i + j) % 2 == 1 && j > 0 && j < rows { radius } else { radius - depth }
-            ring.push(solid.vec3(r * cos, r * sin, height * j.to_f64() / rows.to_f64()))
+            ring.push(math.DVec3.new(r * cos, r * sin, height * j.to_f64() / rows.to_f64()))
         }
         at.push(ring)
     }
@@ -83,8 +83,8 @@ pub fn solid.knurl(radius: f64, height: f64, count: u64, depth: f64) -> solid.So
                 add_face(mut faces, [at[j][k], at[j + 1][k], at[j + 1][i]])
             }
         }
-        add_face(mut faces, [solid.vec3(0.0, 0.0, 0.0), at[0][k], at[0][i]])
-        add_face(mut faces, [solid.vec3(0.0, 0.0, height), at[rows][i], at[rows][k]])
+        add_face(mut faces, [math.DVec3.new(0.0, 0.0, 0.0), at[0][k], at[0][i]])
+        add_face(mut faces, [math.DVec3.new(0.0, 0.0, height), at[rows][i], at[rows][k]])
     }
     solid.Solid { faces }
 }

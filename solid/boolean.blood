@@ -22,7 +22,7 @@ priv const LEAF: u64 = 8
 /// What bounds how far in front of any of some planes a point is: each normal is within
 /// `spread` of `normal`, and `at` is at most `most` in front of each.
 @derive(Copy)
-priv struct Bound { at: solid.Vec3, normal: solid.Vec3, spread: f64, most: f64 }
+priv struct Bound { at: math.DVec3, normal: math.DVec3, spread: f64, most: f64 }
 
 /// What a face that is made or kept costs, in steps of `flat.Work`, for its memory. A step is
 /// about one face tested against one plane, or one node of a tree looked at.
@@ -63,8 +63,8 @@ priv fn split(f: Face, plane: Plane) -> Split {
     if !any_front && !any_back { return Split { front: .None, back: .None } }
     if !any_back { return Split { front: .Some(f.clone()), back: .None } }
     if !any_front { return Split { front: .None, back: .Some(f.clone()) } }
-    let front: Vec<solid.Vec3> = []
-    let back: Vec<solid.Vec3> = []
+    let front: Vec<math.DVec3> = []
+    let back: Vec<math.DVec3> = []
     let n = f.points.len()
     for i in 0..n {
         let (a, b) = (f.points[i], f.points[(i + 1) % n])
@@ -73,7 +73,7 @@ priv fn split(f: Face, plane: Plane) -> Split {
         if da <= solid.EPSILON { back.push(a) }
         if (da > solid.EPSILON && db < -solid.EPSILON) || (da < -solid.EPSILON && db > solid.EPSILON) {
             // From the front end always, so that the face across this edge gets the same point.
-            let cut = if da > 0.0 { a.plus(b.minus(a).times(da / (da - db))) } else { b.plus(a.minus(b).times(db / (db - da))) }
+            let cut = if da > 0.0 { a.add(b.sub(a).scale(da / (da - db))) } else { b.add(a.sub(b).scale(db / (db - da))) }
             front.push(cut)
             back.push(cut)
         }
@@ -82,7 +82,7 @@ priv fn split(f: Face, plane: Plane) -> Split {
 }
 
 /// The part of `f` with corners `points`, on the same plane; `None` when nothing is left.
-priv fn part_of(f: Face, move points: Vec<solid.Vec3>) -> Option<Face> {
+priv fn part_of(f: Face, move points: Vec<math.DVec3>) -> Option<Face> {
     if plane_of(points) is .Some(_) { .Some(Face { points, plane: f.plane }) } else { .None }
 }
 
@@ -124,10 +124,10 @@ priv fn chain_of(move batch: Vec<Face>, mut work: flat.Work) -> (Chain, Vec<Vec<
         halves.push_back((mid + 1, hi))
     }
     let own = [box_of(f) for f in faces]
-    let (boxes, box_right): (Vec<(solid.Vec3, solid.Vec3)>, Vec<u64>) = ([], [])
+    let (boxes, box_right): (Vec<(math.DVec3, math.DVec3)>, Vec<u64>) = ([], [])
     boxes_over(own, 0, n, mut boxes, mut box_right)
     let alive: Vec<bool> = Vec.filled(n, true)
-    let (planes, anchors): (Vec<Plane>, Vec<solid.Vec3>) = ([], [])
+    let (planes, anchors): (Vec<Plane>, Vec<math.DVec3>) = ([], [])
     // Each plane's face, by its place in space.
     let places: Vec<(u64, u64)> = []
     let fronts: Vec<Vec<Face>> = []
@@ -169,11 +169,11 @@ priv fn chain_of(move batch: Vec<Face>, mut work: flat.Work) -> (Chain, Vec<Vec<
 /// faces near in the list are near in space.
 priv fn in_space_order(move faces: Vec<Face>) -> Vec<Face> {
     let centres = [centre(f) for f in faces]
-    let lo = solid.vec3(std.f64.MAX, std.f64.MAX, std.f64.MAX)
-    let hi = lo.times(-1.0)
+    let lo = math.DVec3.new(std.f64.MAX, std.f64.MAX, std.f64.MAX)
+    let hi = lo.scale(-1.0)
     for c in centres {
-        lo = solid.vec3(std.f64.min(lo.x, c.x), std.f64.min(lo.y, c.y), std.f64.min(lo.z, c.z))
-        hi = solid.vec3(std.f64.max(hi.x, c.x), std.f64.max(hi.y, c.y), std.f64.max(hi.z, c.z))
+        lo = math.DVec3.new(std.f64.min(lo.x, c.x), std.f64.min(lo.y, c.y), std.f64.min(lo.z, c.z))
+        hi = math.DVec3.new(std.f64.max(hi.x, c.x), std.f64.max(hi.y, c.y), std.f64.max(hi.z, c.z))
     }
     let size = std.f64.max(std.f64.max(hi.x - lo.x, hi.y - lo.y), std.f64.max(hi.z - lo.z, 1.0e-9))
     let keys: Vec<(u64, u64)> = Vec.with_capacity(faces.len())
@@ -196,50 +196,50 @@ priv fn spread_bits(v: u64) -> u64 {
 }
 
 /// The middle of a face's corners.
-priv fn centre(f: Face) -> solid.Vec3 {
-    let sum = solid.vec3(0.0, 0.0, 0.0)
-    for p in f.points { sum = sum.plus(p) }
-    sum.times(1.0 / f.points.len().to_f64())
+priv fn centre(f: Face) -> math.DVec3 {
+    let sum = math.DVec3.new(0.0, 0.0, 0.0)
+    for p in f.points { sum = sum.add(p) }
+    sum.scale(1.0 / f.points.len().to_f64())
 }
 
-priv fn box_of(f: Face) -> (solid.Vec3, solid.Vec3) {
+priv fn box_of(f: Face) -> (math.DVec3, math.DVec3) {
     let (lo, hi) = (f.points[0], f.points[0])
     for p in f.points {
-        lo = solid.vec3(std.f64.min(lo.x, p.x), std.f64.min(lo.y, p.y), std.f64.min(lo.z, p.z))
-        hi = solid.vec3(std.f64.max(hi.x, p.x), std.f64.max(hi.y, p.y), std.f64.max(hi.z, p.z))
+        lo = math.DVec3.new(std.f64.min(lo.x, p.x), std.f64.min(lo.y, p.y), std.f64.min(lo.z, p.z))
+        hi = math.DVec3.new(std.f64.max(hi.x, p.x), std.f64.max(hi.y, p.y), std.f64.max(hi.z, p.z))
     }
     (lo, hi)
 }
 
 /// How far points may be off what is worked out for them, beyond `solid.EPSILON`, for rounding.
-priv fn slack(a: solid.Vec3, b: solid.Vec3) -> f64 {
+priv fn slack(a: math.DVec3, b: math.DVec3) -> f64 {
     2.0 * solid.EPSILON + 1.0e-12 * (std.f64.abs(a.x) + std.f64.abs(a.y) + std.f64.abs(a.z) + std.f64.abs(b.x) + std.f64.abs(b.y) + std.f64.abs(b.z))
 }
 
 /// Whether all of the box from `lo` to `hi` is surely behind `plane`, more than `solid.EPSILON`.
-priv fn box_behind(plane: Plane, lo: solid.Vec3, hi: solid.Vec3) -> bool {
-    let (c, h) = (lo.plus(hi).times(0.5), hi.minus(lo).times(0.5))
+priv fn box_behind(plane: Plane, lo: math.DVec3, hi: math.DVec3) -> bool {
+    let (c, h) = (lo.add(hi).scale(0.5), hi.sub(lo).scale(0.5))
     let n = plane.normal
     above(plane, c) + std.f64.abs(n.x) * h.x + std.f64.abs(n.y) * h.y + std.f64.abs(n.z) * h.z < -slack(c, h) - 1.0e-12 * std.f64.abs(plane.offset)
 }
 
 /// Whether all of the box from `lo` to `hi` is surely behind every plane that `b` bounds.
-priv fn all_behind(b: Bound, lo: solid.Vec3, hi: solid.Vec3) -> bool {
-    let (c, h) = (lo.plus(hi).times(0.5), hi.minus(lo).times(0.5))
-    let d = c.minus(b.at)
+priv fn all_behind(b: Bound, lo: math.DVec3, hi: math.DVec3) -> bool {
+    let (c, h) = (lo.add(hi).scale(0.5), hi.sub(lo).scale(0.5))
+    let d = c.sub(b.at)
     let n = b.normal
     let most = n.dot(d) + std.f64.abs(n.x) * h.x + std.f64.abs(n.y) * h.y + std.f64.abs(n.z) * h.z + b.spread * (d.length() + h.length()) + b.most
     most < -slack(c, h) - slack(b.at, d)
 }
 
 /// Adds the boxes of the faces from `lo` to `hi`, as a tree like a chain's bounds.
-priv fn boxes_over(own: [(solid.Vec3, solid.Vec3)], lo: u64, hi: u64, mut boxes: Vec<(solid.Vec3, solid.Vec3)>, mut right: Vec<u64>) {
+priv fn boxes_over(own: [(math.DVec3, math.DVec3)], lo: u64, hi: u64, mut boxes: Vec<(math.DVec3, math.DVec3)>, mut right: Vec<u64>) {
     if lo >= hi { return }
     let (blo, bhi) = own[lo]
     for i in lo..hi {
         let (l, h) = own[i]
-        blo = solid.vec3(std.f64.min(blo.x, l.x), std.f64.min(blo.y, l.y), std.f64.min(blo.z, l.z))
-        bhi = solid.vec3(std.f64.max(bhi.x, h.x), std.f64.max(bhi.y, h.y), std.f64.max(bhi.z, h.z))
+        blo = math.DVec3.new(std.f64.min(blo.x, l.x), std.f64.min(blo.y, l.y), std.f64.min(blo.z, l.z))
+        bhi = math.DVec3.new(std.f64.max(bhi.x, h.x), std.f64.max(bhi.y, h.y), std.f64.max(bhi.z, h.z))
     }
     let k = boxes.len()
     boxes.push((blo, bhi))
@@ -253,7 +253,7 @@ priv fn boxes_over(own: [(solid.Vec3, solid.Vec3)], lo: u64, hi: u64, mut boxes:
 
 /// Adds, in order, the faces in node `k` from `lo` to `hi` whose boxes aren't all behind `plane`.
 /// Returns how many nodes it looked at.
-priv fn faces_near(boxes: [(solid.Vec3, solid.Vec3)], right: [u64], own: [(solid.Vec3, solid.Vec3)], plane: Plane, k: u64, lo: u64, hi: u64, mut out: Vec<u64>) -> u64 {
+priv fn faces_near(boxes: [(math.DVec3, math.DVec3)], right: [u64], own: [(math.DVec3, math.DVec3)], plane: Plane, k: u64, lo: u64, hi: u64, mut out: Vec<u64>) -> u64 {
     if lo >= hi { return 0 }
     let (blo, bhi) = boxes[k]
     if box_behind(plane, blo, bhi) { return 1 }
@@ -269,18 +269,18 @@ priv fn faces_near(boxes: [(solid.Vec3, solid.Vec3)], right: [u64], own: [(solid
 }
 
 /// Adds the bounds of the planes `spatial` has from `lo` to `hi`, and of their halves.
-priv fn bounds_over(planes: [Plane], anchors: [solid.Vec3], spatial: [u64], lo: u64, hi: u64, mut out: Vec<Bound>, mut right: Vec<u64>) {
+priv fn bounds_over(planes: [Plane], anchors: [math.DVec3], spatial: [u64], lo: u64, hi: u64, mut out: Vec<Bound>, mut right: Vec<u64>) {
     if lo >= hi { return }
-    let (at, normal) = (solid.vec3(0.0, 0.0, 0.0), solid.vec3(0.0, 0.0, 0.0))
+    let (at, normal) = (math.DVec3.new(0.0, 0.0, 0.0), math.DVec3.new(0.0, 0.0, 0.0))
     for i in lo..hi {
-        at = at.plus(anchors[spatial[i]])
-        normal = normal.plus(planes[spatial[i]].normal)
+        at = at.add(anchors[spatial[i]])
+        normal = normal.add(planes[spatial[i]].normal)
     }
     let count = (hi - lo).to_f64()
-    let (at, normal) = (at.times(1.0 / count), normal.times(1.0 / count))
+    let (at, normal) = (at.scale(1.0 / count), normal.scale(1.0 / count))
     let (spread, most): (f64, f64) = (0.0, -std.f64.MAX)
     for i in lo..hi {
-        spread = std.f64.max(spread, planes[spatial[i]].normal.minus(normal).length())
+        spread = std.f64.max(spread, planes[spatial[i]].normal.sub(normal).length())
         most = std.f64.max(most, above(planes[spatial[i]], at))
     }
     let k = out.len()
@@ -295,7 +295,7 @@ priv fn bounds_over(planes: [Plane], anchors: [solid.Vec3], spatial: [u64], lo: 
 
 /// Adds the planes of `c` in node `k`, from `lo` to `hi` of `spatial`, that not all of the box from
 /// `blo` to `bhi` is behind. Returns how many nodes it looked at.
-priv fn planes_near(c: Chain, k: u64, lo: u64, hi: u64, blo: solid.Vec3, bhi: solid.Vec3, mut out: Vec<u64>) -> u64 {
+priv fn planes_near(c: Chain, k: u64, lo: u64, hi: u64, blo: math.DVec3, bhi: math.DVec3, mut out: Vec<u64>) -> u64 {
     if lo >= hi { return 0 }
     if all_behind(c.bounds[k], blo, bhi) { return 1 }
     if hi - lo <= LEAF {

@@ -3,7 +3,7 @@ namespace solid
 
 /// A convex polygon, counterclockwise seen from outside.
 priv struct Face {
-    points: Vec<solid.Vec3>
+    points: Vec<math.DVec3>
     plane: Plane
 }
 
@@ -18,39 +18,39 @@ pub fn solid.empty() -> solid.Solid { solid.Solid { faces: [] } }
 pub fn solid.Solid.is_empty(s: solid.Solid) -> bool { s.faces.is_empty() }
 
 priv fn flipped_face(f: Face) -> Face {
-    let points: Vec<solid.Vec3> = []
+    let points: Vec<math.DVec3> = []
     for i in 0..f.points.len() { points.push(f.points[f.points.len() - 1 - i]) }
     Face { points, plane: flipped_plane(f.plane) }
 }
 
 /// Adds the polygon through `points` unless it has no area.
-priv fn add_face(mut faces: Vec<Face>, move points: Vec<solid.Vec3>) {
+priv fn add_face(mut faces: Vec<Face>, move points: Vec<math.DVec3>) {
     if plane_of(points) is .Some(plane) { faces.push(Face { points, plane }) }
 }
 
 /// The least and the greatest corner of the box around `faces`.
-priv fn bounds_of(faces: [Face]) -> (solid.Vec3, solid.Vec3) {
-    let lo = solid.vec3(std.f64.MAX, std.f64.MAX, std.f64.MAX)
-    let hi = lo.times(-1.0)
+priv fn bounds_of(faces: [Face]) -> (math.DVec3, math.DVec3) {
+    let lo = math.DVec3.new(std.f64.MAX, std.f64.MAX, std.f64.MAX)
+    let hi = lo.scale(-1.0)
     for f in faces {
         for p in f.points {
-            lo = solid.vec3(std.f64.min(lo.x, p.x), std.f64.min(lo.y, p.y), std.f64.min(lo.z, p.z))
-            hi = solid.vec3(std.f64.max(hi.x, p.x), std.f64.max(hi.y, p.y), std.f64.max(hi.z, p.z))
+            lo = math.DVec3.new(std.f64.min(lo.x, p.x), std.f64.min(lo.y, p.y), std.f64.min(lo.z, p.z))
+            hi = math.DVec3.new(std.f64.max(hi.x, p.x), std.f64.max(hi.y, p.y), std.f64.max(hi.z, p.z))
         }
     }
     (lo, hi)
 }
 
 /// The box around the solid, as its least and greatest corners. All zero when it's empty.
-pub fn solid.Solid.bounds(s: solid.Solid) -> (solid.Vec3, solid.Vec3) {
-    if s.is_empty() { (solid.vec3(0.0, 0.0, 0.0), solid.vec3(0.0, 0.0, 0.0)) } else { bounds_of(s.faces) }
+pub fn solid.Solid.bounds(s: solid.Solid) -> (math.DVec3, math.DVec3) {
+    if s.is_empty() { (math.DVec3.new(0.0, 0.0, 0.0), math.DVec3.new(0.0, 0.0, 0.0)) } else { bounds_of(s.faces) }
 }
 
 /// Every point through `f`. `mirrored` keeps faces outward when `f` turns space inside out.
-priv fn mapped(s: solid.Solid, mirrored: bool, f: solid.Vec3 -> solid.Vec3) -> solid.Solid {
+priv fn mapped(s: solid.Solid, mirrored: bool, f: math.DVec3 -> math.DVec3) -> solid.Solid {
     let faces: Vec<Face> = []
     for face in s.faces {
-        let points: Vec<solid.Vec3> = []
+        let points: Vec<math.DVec3> = []
         let n = face.points.len()
         for i in 0..n { points.push(f(face.points[if mirrored { n - 1 - i } else { i }])) }
         add_face(mut faces, points)
@@ -59,7 +59,7 @@ priv fn mapped(s: solid.Solid, mirrored: bool, f: solid.Vec3 -> solid.Vec3) -> s
 }
 
 pub fn solid.Solid.translate(s: solid.Solid, x: f64, y: f64, z: f64) -> solid.Solid {
-    mapped(s, false) { p => solid.vec3(p.x + x, p.y + y, p.z + z) }
+    mapped(s, false) { p => math.DVec3.new(p.x + x, p.y + y, p.z + z) }
 }
 
 /// The sine and cosine of an angle in degrees, exact at quarter turns. An angle that isn't a
@@ -73,34 +73,34 @@ priv fn turn(degrees: f64) -> (f64, f64) {
 /// Turns about the X axis, counterclockwise seen from +X.
 pub fn solid.Solid.rotate_x(s: solid.Solid, degrees: f64) -> solid.Solid {
     let (sin, cos) = turn(degrees)
-    mapped(s, false) { p => solid.vec3(p.x, p.y * cos - p.z * sin, p.y * sin + p.z * cos) }
+    mapped(s, false) { p => math.DVec3.new(p.x, p.y * cos - p.z * sin, p.y * sin + p.z * cos) }
 }
 
 /// Turns about the Y axis, counterclockwise seen from +Y.
 pub fn solid.Solid.rotate_y(s: solid.Solid, degrees: f64) -> solid.Solid {
     let (sin, cos) = turn(degrees)
-    mapped(s, false) { p => solid.vec3(p.x * cos + p.z * sin, p.y, p.z * cos - p.x * sin) }
+    mapped(s, false) { p => math.DVec3.new(p.x * cos + p.z * sin, p.y, p.z * cos - p.x * sin) }
 }
 
 /// Turns about the Z axis, counterclockwise seen from above.
 pub fn solid.Solid.rotate_z(s: solid.Solid, degrees: f64) -> solid.Solid {
     let (sin, cos) = turn(degrees)
-    mapped(s, false) { p => solid.vec3(p.x * cos - p.y * sin, p.x * sin + p.y * cos, p.z) }
+    mapped(s, false) { p => math.DVec3.new(p.x * cos - p.y * sin, p.x * sin + p.y * cos, p.z) }
 }
 
 /// Stretches about the origin. Factors must be above zero, or nothing is left; to mirror, use
 /// `mirror_x` and co.
 pub fn solid.Solid.scale(s: solid.Solid, x: f64, y: f64, z: f64) -> solid.Solid {
     if !(x > 0.0 && y > 0.0 && z > 0.0) { return solid.empty() }
-    mapped(s, false) { p => solid.vec3(p.x * x, p.y * y, p.z * z) }
+    mapped(s, false) { p => math.DVec3.new(p.x * x, p.y * y, p.z * z) }
 }
 
 /// Swaps left and right (x becomes -x).
-pub fn solid.Solid.mirror_x(s: solid.Solid) -> solid.Solid { mapped(s, true) { p => solid.vec3(-p.x, p.y, p.z) } }
+pub fn solid.Solid.mirror_x(s: solid.Solid) -> solid.Solid { mapped(s, true) { p => math.DVec3.new(-p.x, p.y, p.z) } }
 /// Swaps front and back (y becomes -y).
-pub fn solid.Solid.mirror_y(s: solid.Solid) -> solid.Solid { mapped(s, true) { p => solid.vec3(p.x, -p.y, p.z) } }
+pub fn solid.Solid.mirror_y(s: solid.Solid) -> solid.Solid { mapped(s, true) { p => math.DVec3.new(p.x, -p.y, p.z) } }
 /// Swaps top and bottom (z becomes -z).
-pub fn solid.Solid.mirror_z(s: solid.Solid) -> solid.Solid { mapped(s, true) { p => solid.vec3(p.x, p.y, -p.z) } }
+pub fn solid.Solid.mirror_z(s: solid.Solid) -> solid.Solid { mapped(s, true) { p => math.DVec3.new(p.x, p.y, -p.z) } }
 
 /// Moved straight up or down so that its lowest point is at z = 0, ready to print.
 pub fn solid.Solid.on_bed(s: solid.Solid) -> solid.Solid {

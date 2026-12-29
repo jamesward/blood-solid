@@ -93,3 +93,15 @@ test "the gap between parts with very much close together is given up on in time
     let parts: Vec<Vec<u64>> = [[i for i in 0..20_000u64], [i for i in 20_000..40_000u64]]
     assert stl.closest(triangles, parts, 0.5) is .None
 }
+
+test "a triangle's normal has length 1, even when its sides are too long to square" {
+    let n = stl.Triangle { a: p(0.0f32, 0.0f32, 0.0f32), b: p(2.0f32, 0.0f32, 0.0f32), c: p(0.0f32, 3.0f32, 0.0f32) }.normal()
+    assert n == p(0.0f32, 0.0f32, 1.0f32)
+    let long = stl.Triangle { a: p(0.0f32, 0.0f32, 0.0f32), b: p(1.0e15f32, 0.0f32, 0.0f32), c: p(0.0f32, 1.0e15f32, 0.0f32) }.normal()
+    assert long == p(0.0f32, 0.0f32, 1.0f32)
+    // Sides whose cross product is too large for an f32 give no direction, not one that isn't a number.
+    let huge = stl.Triangle { a: p(0.0f32, 0.0f32, 0.0f32), b: p(1.0e30f32, 0.0f32, 0.0f32), c: p(0.0f32, 1.0e30f32, 0.0f32) }.normal()
+    assert huge == p(0.0f32, 0.0f32, 0.0f32)
+    let flat = stl.Triangle { a: p(0.0f32, 0.0f32, 0.0f32), b: p(1.0f32, 0.0f32, 0.0f32), c: p(2.0f32, 0.0f32, 0.0f32) }.normal()
+    assert flat == p(0.0f32, 0.0f32, 0.0f32)
+}

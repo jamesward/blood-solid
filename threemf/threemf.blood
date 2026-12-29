@@ -8,16 +8,18 @@ priv const RELATIONS: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relati
 /// The most characters of the model's name that are written: it's repeated for every object.
 priv const NAME: u64 = 256
 
-/// Text for an XML element or attribute. Characters that XML can't hold become spaces.
+/// Text for an XML element or attribute: at most `NAME` characters of it, escaped.
 priv fn escaped(text: str) -> str {
-    let out = ""
+    let kept = ""
     let count: u64 = 0
     for c in text.chars() {
         if count == NAME { break }
         count += 1
-        if c == 38 { out.push("&amp;") } else if c == 60 { out.push("&lt;") } else if c == 62 { out.push("&gt;") } else if c == 34 { out.push("&quot;") } else if c < 32 || c == 0xfffe || c == 0xffff { out.push(" ") } else { std.text.push_char(mut out, c) }
+        std.text.push_char(mut kept, c)
     }
-    out
+    let out = std.bytes.Bytes.new()
+    xml.escape_attr(mut out, kept)
+    out.into_str_lossy()
 }
 
 /// An edge of a triangle: its lesser corner and its greater one, each with the number of the
@@ -30,13 +32,12 @@ priv struct Side { lo: stl.Point, hi: stl.Point, at_lo: u64, at_hi: u64, up: boo
 priv fn side(p: stl.Point, q: stl.Point, r: stl.Point, at_p: u64, at_q: u64) -> Side {
     let up = p.cmp(q) is .Less
     let (lo, hi) = if up { (p, q) } else { (q, p) }
-    let (ex, ey, ez) = ((hi.x - lo.x).to_f64(), (hi.y - lo.y).to_f64(), (hi.z - lo.z).to_f64())
-    let size = std.f64.sqrt(ex * ex + ey * ey + ez * ez)
-    let (rx, ry, rz) = ((r.x - lo.x).to_f64(), (r.y - lo.y).to_f64(), (r.z - lo.z).to_f64())
+    let e = math.DVec3.new((hi.x - lo.x).to_f64(), (hi.y - lo.y).to_f64(), (hi.z - lo.z).to_f64())
+    let size = e.length()
+    let w = math.DVec3.new((r.x - lo.x).to_f64(), (r.y - lo.y).to_f64(), (r.z - lo.z).to_f64())
     // Two directions across the edge, the same for every triangle on it.
-    let (ax, ay, az) = if std.f64.abs(ex) < 0.6 * size { (0.0f64, ez, -ey) } else { (-ez, 0.0f64, ex) }
-    let (bx, by, bz) = (ey * az - ez * ay, ez * ax - ex * az, ex * ay - ey * ax)
-    let angle = std.f64.atan2((rx * bx + ry * by + rz * bz) / size, rx * ax + ry * ay + rz * az)
+    let a = if std.f64.abs(e.x) < 0.6 * size { math.DVec3.new(0.0, e.z, -e.y) } else { math.DVec3.new(-e.z, 0.0, e.x) }
+    let angle = std.f64.atan2(w.dot(e.cross(a)) / size, w.dot(a))
     // Both ends of the range are the same direction.
     let turn = if angle <= -std.f64.PI { std.f64.PI } else { angle }
     Side { lo, hi, at_lo: if up { at_p } else { at_q }, at_hi: if up { at_q } else { at_p }, up, turn }

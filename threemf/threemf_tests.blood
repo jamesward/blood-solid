@@ -49,6 +49,12 @@ test "parts side by side on the bed are objects of their own, others stay togeth
     assert two(9.0f32, 0.0f32).count("<object ") == 1
 }
 
+test "a name keeps its tabs and line breaks, and loses what XML can't hold" {
+    let xml = threemf.model_xml(pyramid(), "it's\tA\nB\u{1}C\u{fffe}")
+    assert xml.contains(">it&apos;s&#9;A&#10;BC<")
+    assert xml.contains("name=\"it&apos;s&#9;A&#10;BC\"")
+}
+
 test "a long name is cut short" {
     let name = "x".repeat(100_000)
     let xml = threemf.model_xml(pyramid(), name)

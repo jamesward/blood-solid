@@ -4,6 +4,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "flat", caps: [] }
+        Dep { name: "math", source: .Blood, caps: [] }
     ]
     test_deps: [
         Dep { name: "stl", caps: [] }

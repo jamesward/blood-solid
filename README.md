@@ -25,12 +25,14 @@ Dep { name: "solid", source: .Git { url: "https://github.com/jamesward/blood-sol
 /// A cube with a hole through it, as an STL file.
 pub fn readme.part() -> std.bytes.Bytes {
     let part = solid.block(20.0, 20.0, 10.0).subtract(solid.cylinder(4.0, 30.0).translate(0.0, 0.0, -10.0))
-    let point: fn(solid.Vec3) -> stl.Point = { p => stl.Point { x: p.x.to_f32(), y: p.y.to_f32(), z: p.z.to_f32() } }
+    let point: fn(math.DVec3) -> stl.Point = { p => stl.Point { x: p.x.to_f32(), y: p.y.to_f32(), z: p.z.to_f32() } }
     stl.encode([stl.Triangle { a: point(t[0]), b: point(t[1]), c: point(t[2]) } for t in part.triangles()])
 }
 ```
 
-Lengths are millimetres and angles are degrees. Z is up, and shapes stand on z = 0.
+Lengths are millimetres and angles are degrees. Z is up, and shapes stand on z = 0. Points are
+`math.DVec3`, from Blood's own `math` package: to name the type, add
+`Dep { name: "math", source: .Blood, caps: [] }` too.
 `blood map 'solid.*' --docs` lists every function. Sizes that make no shape give an empty one,
 and counts out of range are clamped, so a model never traps on a number.
 

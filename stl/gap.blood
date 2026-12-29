@@ -8,47 +8,40 @@ pub struct stl.Gap {
     pub at: stl.Point
 }
 
-@derive(Copy)
-priv struct V { x: f64, y: f64, z: f64 }
-
-priv fn v(p: stl.Point) -> V { V { x: p.x.to_f64(), y: p.y.to_f64(), z: p.z.to_f64() } }
-priv fn minus(a: V, b: V) -> V { V { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
-priv fn along(a: V, d: V, k: f64) -> V { V { x: a.x + d.x * k, y: a.y + d.y * k, z: a.z + d.z * k } }
-priv fn dot(a: V, b: V) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
-priv fn length(a: V) -> f64 { std.f64.sqrt(dot(a, a)) }
+priv fn v(p: stl.Point) -> math.DVec3 { math.DVec3.new(p.x.to_f64(), p.y.to_f64(), p.z.to_f64()) }
 
 /// How far `p` is from the triangle `a`, `b`, `c`: from its face if it's over it, else infinite,
 /// as then an edge is as near.
-priv fn over(p: V, a: V, b: V, c: V) -> f64 {
-    let (e, f, g) = (minus(b, a), minus(c, a), minus(p, a))
-    let (ee, ef, ff, ge, gf) = (dot(e, e), dot(e, f), dot(f, f), dot(g, e), dot(g, f))
+priv fn over(p: math.DVec3, a: math.DVec3, b: math.DVec3, c: math.DVec3) -> f64 {
+    let (e, f, g) = (b.sub(a), c.sub(a), p.sub(a))
+    let (ee, ef, ff, ge, gf) = (e.dot(e), e.dot(f), f.dot(f), g.dot(e), g.dot(f))
     let size = ee * ff - ef * ef
     if size <= 0.0 { return std.f64.INFINITY }
     let (s, t) = ((ff * ge - ef * gf) / size, (ee * gf - ef * ge) / size)
     if s < 0.0 || t < 0.0 || s + t > 1.0 { return std.f64.INFINITY }
-    length(minus(g, along(along(V { x: 0.0, y: 0.0, z: 0.0 }, e, s), f, t)))
+    g.sub(e.scale(s).add(f.scale(t))).length()
 }
 
 /// How far the piece from `p` to `q` is from the piece from `r` to `s`.
-priv fn between(p: V, q: V, r: V, s: V) -> f64 {
-    let (d, e, w) = (minus(q, p), minus(s, r), minus(p, r))
-    let (dd, ee, de, dw, ew) = (dot(d, d), dot(e, e), dot(d, e), dot(d, w), dot(e, w))
+priv fn between(p: math.DVec3, q: math.DVec3, r: math.DVec3, s: math.DVec3) -> f64 {
+    let (d, e, w) = (q.sub(p), s.sub(r), p.sub(r))
+    let (dd, ee, de, dw, ew) = (d.dot(d), e.dot(e), d.dot(e), d.dot(w), e.dot(w))
     let least = std.f64.INFINITY
     // An end of one against the other.
     for (point, from, way, size) in [(p, r, e, ee), (q, r, e, ee), (r, p, d, dd), (s, p, d, dd)] {
-        let k = if size > 0.0 { std.f64.clamp(dot(minus(point, from), way) / size, 0.0, 1.0) } else { 0.0 }
-        least = std.f64.min(least, length(minus(point, along(from, way, k))))
+        let k = if size > 0.0 { std.f64.clamp(point.sub(from).dot(way) / size, 0.0, 1.0) } else { 0.0 }
+        least = std.f64.min(least, point.sub(from.add(way.scale(k))).length())
     }
     // Both in the middle.
     let size = dd * ee - de * de
     if size > 1.0e-12 {
         let (k, l) = ((de * ew - ee * dw) / size, (dd * ew - de * dw) / size)
-        if k >= 0.0 && k <= 1.0 && l >= 0.0 && l <= 1.0 { least = std.f64.min(least, length(minus(along(p, d, k), along(r, e, l)))) }
+        if k >= 0.0 && k <= 1.0 && l >= 0.0 && l <= 1.0 { least = std.f64.min(least, p.add(d.scale(k)).sub(r.add(e.scale(l))).length()) }
     }
     least
 }
 
-priv fn apart(s: [V; 3], t: [V; 3]) -> f64 {
+priv fn apart(s: [math.DVec3; 3], t: [math.DVec3; 3]) -> f64 {
     let least = std.f64.INFINITY
     for i in 0..3 {
         least = std.f64.min(least, std.f64.min(over(s[i], t[0], t[1], t[2]), over(t[i], s[0], s[1], s[2])))
@@ -58,10 +51,10 @@ priv fn apart(s: [V; 3], t: [V; 3]) -> f64 {
 }
 
 /// A triangle of part `part`, and its box.
-priv struct Piece { corners: [V; 3], lo: V, hi: V, part: u64 }
+priv struct Piece { corners: [math.DVec3; 3], lo: math.DVec3, hi: math.DVec3, part: u64 }
 
 /// Whether the boxes are at least `room` apart.
-priv fn clear(alo: V, ahi: V, blo: V, bhi: V, room: f64) -> bool {
+priv fn clear(alo: math.DVec3, ahi: math.DVec3, blo: math.DVec3, bhi: math.DVec3, room: f64) -> bool {
     alo.x - bhi.x >= room || blo.x - ahi.x >= room || alo.y - bhi.y >= room || blo.y - ahi.y >= room || alo.z - bhi.z >= room || blo.z - ahi.z >= room
 }
 
@@ -81,8 +74,7 @@ pub fn stl.closest(triangles: [stl.Triangle], parts: [Vec<u64>], within: f64) ->
     for k in 0..parts.len() {
         for i in parts[k] {
             let t = [v(triangles[i].a), v(triangles[i].b), v(triangles[i].c)]
-            let lo = V { x: std.f64.min(t[0].x, std.f64.min(t[1].x, t[2].x)), y: std.f64.min(t[0].y, std.f64.min(t[1].y, t[2].y)), z: std.f64.min(t[0].z, std.f64.min(t[1].z, t[2].z)) }
-            let hi = V { x: std.f64.max(t[0].x, std.f64.max(t[1].x, t[2].x)), y: std.f64.max(t[0].y, std.f64.max(t[1].y, t[2].y)), z: std.f64.max(t[0].z, std.f64.max(t[1].z, t[2].z)) }
+            let (lo, hi) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]))
             let near = for o in 0..parts.len() {
                 looked += 1
                 if o != k && !clear(lo, hi, v(boxes[o].min), v(boxes[o].max), within) { break true }
@@ -117,13 +109,13 @@ pub fn stl.closest(triangles: [stl.Triangle], parts: [Vec<u64>], within: f64) ->
 }
 
 test "distances: over a face, between edges, corner to corner" {
-    let o = V { x: 0.0, y: 0.0, z: 0.0 }
-    let floor = [o, V { x: 10.0, y: 0.0, z: 0.0 }, V { x: 0.0, y: 10.0, z: 0.0 }]
-    let raised: fn(V) -> V = { p => V { x: p.x + 1.0, y: p.y + 1.0, z: p.z + 0.25 } }
+    let o = math.DVec3.ZERO
+    let floor = [o, math.DVec3 { x: 10.0, y: 0.0, z: 0.0 }, math.DVec3 { x: 0.0, y: 10.0, z: 0.0 }]
+    let raised: fn(math.DVec3) -> math.DVec3 = { p => math.DVec3 { x: p.x + 1.0, y: p.y + 1.0, z: p.z + 0.25 } }
     assert std.f64.abs(apart(floor, [raised(floor[0]), raised(floor[1]), raised(floor[2])]) - 0.25) < 1.0e-9
     // Crosswise over an edge.
-    let cross = [V { x: 5.0, y: -5.0, z: 2.0 }, V { x: 5.0, y: 5.0, z: 2.0 }, V { x: 5.0, y: 0.0, z: 9.0 }]
+    let cross = [math.DVec3 { x: 5.0, y: -5.0, z: 2.0 }, math.DVec3 { x: 5.0, y: 5.0, z: 2.0 }, math.DVec3 { x: 5.0, y: 0.0, z: 9.0 }]
     assert std.f64.abs(apart(floor, cross) - 2.0) < 1.0e-9
-    let corner = [V { x: -3.0, y: -4.0, z: 0.0 }, V { x: -9.0, y: -4.0, z: 0.0 }, V { x: -9.0, y: -9.0, z: 1.0 }]
+    let corner = [math.DVec3 { x: -3.0, y: -4.0, z: 0.0 }, math.DVec3 { x: -9.0, y: -4.0, z: 0.0 }, math.DVec3 { x: -9.0, y: -9.0, z: 1.0 }]
     assert std.f64.abs(apart(floor, corner) - 5.0) < 1.0e-9
 }

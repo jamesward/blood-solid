@@ -106,25 +106,15 @@ priv fn strokes(glyph: str) -> (f64, Vec<Vec<(f64, f64)>>) {
         let points: Vec<(f64, f64)> = []
         for pair in (if curve { part[1..].clone() } else { part.clone() }).split(" ") {
             let xy = pair.split(",")
-            points.push((decimal(xy[0]), decimal(xy[1])))
+            points.push((number(xy[0]), number(xy[1])))
         }
         out.push(if curve { eased(points) } else { points })
     }
-    (decimal(halves[0]), out)
+    (number(halves[0]), out)
 }
 
-/// The number in a text like `-.5` or `3.2`.
-priv fn decimal(text: str) -> f64 {
-    let (value, unit) = (0.0f64, 1.0f64)
-    let (minus, after) = (false, false)
-    for c in text.chars() {
-        if c == 45 { minus = true } else if c == 46 { after = true } else {
-            value = value * 10.0 + (c - 48).to_f64()
-            if after { unit *= 10.0 }
-        }
-    }
-    if minus { -value / unit } else { value / unit }
-}
+/// A number in `GLYPHS`, like `-.5` or `3.2`. Every one is a number (a test holds that).
+priv fn number(text: str) -> f64 { std.num.parse_f64(text) ?? 0.0 }
 
 /// The outline of a line with round ends, `radius` to each side, each end in `steps` pieces.
 priv fn capsule(a: (f64, f64), b: (f64, f64), radius: f64, steps: u64) -> Vec<flat.Pt> {
