@@ -126,9 +126,9 @@ pub fn solid.Sketch.extrude(s: solid.Sketch, height: f64) -> solid.Solid { s.twi
 priv struct Level { size: f64, sin: f64, cos: f64, z: f64 }
 
 /// Where the point `along` of the way from `p` to `q` is at a level.
-priv fn Level.between(l: Level, p: flat.Pt, q: flat.Pt, along: f64) -> solid.Vec3 {
+priv fn Level.between(l: Level, p: flat.Pt, q: flat.Pt, along: f64) -> math.DVec3 {
     let (x, y) = ((p.x.to_f64() + (q.x - p.x).to_f64() * along) * l.size, (p.y.to_f64() + (q.y - p.y).to_f64() * along) * l.size)
-    solid.vec3(x * l.cos - y * l.sin, x * l.sin + y * l.cos, l.z)
+    math.DVec3.new(x * l.cos - y * l.sin, x * l.sin + y * l.cos, l.z)
 }
 
 /// Pulled up to `height` while it turns by `degrees` about the Z axis and grows or shrinks to

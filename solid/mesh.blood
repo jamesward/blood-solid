@@ -7,7 +7,7 @@ priv const WELD: f64 = 0.0001
 @derive(Copy, std.Eq, std.Hash)
 priv struct Cell { x: i64, y: i64, z: i64 }
 
-priv fn cell_of(p: solid.Vec3) -> Cell {
+priv fn cell_of(p: math.DVec3) -> Cell {
     // Held well inside an `i64`, for its neighbours' sake.
     let cell: fn(f64) -> i64 = { v => std.num.clamp(std.f64.floor(v / WELD).to_i64(), -1_000_000_000_000_000, 1_000_000_000_000_000) }
     Cell { x: cell(p.x), y: cell(p.y), z: cell(p.z) }
@@ -16,20 +16,20 @@ priv fn cell_of(p: solid.Vec3) -> Cell {
 /// Distinct corners, found by the cell of space they're in. A cell has room for several: `cells`
 /// has the last one, and `earlier` the one before it, by the corner's number.
 priv struct Corners {
-    points: Vec<solid.Vec3> = []
+    points: Vec<math.DVec3> = []
     earlier: Vec<Option<u64>> = []
     cells: Map<Cell, u64> = Map.new()
 }
 
 /// The index of the corner at `p`, which may be a neighbour already there.
-priv fn corner_at(mut c: Corners, p: solid.Vec3) -> u64 {
+priv fn corner_at(mut c: Corners, p: math.DVec3) -> u64 {
     let home = cell_of(p)
     for dx in -1..=1i64 {
         for dy in -1..=1i64 {
             for dz in -1..=1i64 {
                 let next = c.cells.lookup(Cell { x: home.x + dx, y: home.y + dy, z: home.z + dz })
                 while next is .Some(i) {
-                    if c.points[i].minus(p).length() < WELD { return i }
+                    if c.points[i].sub(p).length() < WELD { return i }
                     next = c.earlier[i]
                 }
             }
@@ -79,15 +79,15 @@ priv fn unmatched(loops: [Vec<u64>]) -> Set<Edge> {
 /// each cell, and `earlier` the one before it, by its place in `ids`.
 priv struct Near { size: f64, ids: Vec<u64>, earlier: Vec<Option<u64>>, cells: Map<Cell, u64> }
 
-priv fn near_cell(p: solid.Vec3, size: f64) -> Cell {
+priv fn near_cell(p: math.DVec3, size: f64) -> Cell {
     let cell: fn(f64, f64) -> i64 = { v, s => std.num.clamp(std.f64.floor(v / s).to_i64(), -1_000_000_000_000_000, 1_000_000_000_000_000) }
     Cell { x: cell(p.x, size), y: cell(p.y, size), z: cell(p.z, size) }
 }
 
 /// The ends of the unmatched edges, in cells as large as those edges are long on average.
-priv fn near_of(open: Set<Edge>, ends: [u64], points: [solid.Vec3]) -> Near {
+priv fn near_of(open: Set<Edge>, ends: [u64], points: [math.DVec3]) -> Near {
     let total = 0.0
-    for e in open.items_view() { total += points[e.to].minus(points[e.from]).length() }
+    for e in open.items_view() { total += points[e.to].sub(points[e.from]).length() }
     let size = std.f64.max(total / std.num.max(open.len(), 1).to_f64(), WELD * 4.0)
     let n = Near { size, ids: ends.to_vec(), earlier: [], cells: Map.new() }
     for i in 0..n.ids.len() {
@@ -99,20 +99,20 @@ priv fn near_of(open: Set<Edge>, ends: [u64], points: [solid.Vec3]) -> Near {
 }
 
 /// `ids` with the corners of `near` that lie on its unmatched edges put in their place.
-priv fn with_corners(ids: [u64], open: Set<Edge>, near: Near, points: [solid.Vec3]) -> Vec<u64> {
+priv fn with_corners(ids: [u64], open: Set<Edge>, near: Near, points: [math.DVec3]) -> Vec<u64> {
     let out: Vec<u64> = []
     for i in 0..ids.len() {
         let (a, b) = (ids[i], ids[(i + 1) % ids.len()])
         out.push(a)
         if !open.contains(Edge { from: a, to: b }) { continue }
-        let (start, along) = (points[a], points[b].minus(points[a]))
+        let (start, along) = (points[a], points[b].sub(points[a]))
         let size = along.length()
-        let dir = along.times(1.0 / size)
+        let dir = along.scale(1.0 / size)
         let found: Vec<(f64, u64)> = []
         // Every corner within the weld of the edge is in a cell next to that of a place on it.
         let steps = std.f64.min(std.f64.ceil(size / near.size * 2.0), 1.0e9).to_u64()
         for k in 0..=steps {
-            let home = near_cell(start.plus(along.times(k.to_f64() / std.num.max(steps, 1).to_f64())), near.size)
+            let home = near_cell(start.add(along.scale(k.to_f64() / std.num.max(steps, 1).to_f64())), near.size)
             for dx in -1..=1i64 {
                 for dy in -1..=1i64 {
                     for dz in -1..=1i64 {
@@ -121,9 +121,9 @@ priv fn with_corners(ids: [u64], open: Set<Edge>, near: Near, points: [solid.Vec
                             next = near.earlier[j]
                             let c = near.ids[j]
                             if c == a || c == b { continue }
-                            let to = points[c].minus(start)
+                            let to = points[c].sub(start)
                             let at = to.dot(dir)
-                            if at > 0.0 && at < size && to.minus(dir.times(at)).length() < WELD { found.push((at, c)) }
+                            if at > 0.0 && at < size && to.sub(dir.scale(at)).length() < WELD { found.push((at, c)) }
                         }
                     }
                 }
@@ -196,7 +196,7 @@ priv fn close_cracks(mut triangles: Vec<[u64; 3]>) {
 }
 
 /// The solid's triangles, three corners each, counterclockwise seen from outside.
-pub fn solid.Solid.triangles(s: solid.Solid) -> Vec<[solid.Vec3; 3]> {
+pub fn solid.Solid.triangles(s: solid.Solid) -> Vec<[math.DVec3; 3]> {
     let corners = Corners {}
     let loops = loops_of(s.faces, mut corners)
     let open = unmatched(loops)
@@ -216,10 +216,10 @@ pub fn solid.Solid.triangles(s: solid.Solid) -> Vec<[solid.Vec3; 3]> {
         } else {
             // Corners in a straight line: a fan from one of them would have flat triangles, a
             // fan from the middle can't.
-            let sum = solid.vec3(0.0, 0.0, 0.0)
-            for i in ids { sum = sum.plus(corners.points[i]) }
+            let sum = math.DVec3.new(0.0, 0.0, 0.0)
+            for i in ids { sum = sum.add(corners.points[i]) }
             // In a face as thin as the weld, the middle may be one of the corners.
-            let middle = corner_at(mut corners, sum.times(1.0 / ids.len().to_f64()))
+            let middle = corner_at(mut corners, sum.scale(1.0 / ids.len().to_f64()))
             for i in 0..n { out.push([middle, full[i], full[(i + 1) % n]]) }
         }
     }

@@ -13,12 +13,12 @@ pub fn solid.hull(parts: [solid.Solid]) -> solid.Solid {
 @derive(Copy)
 priv struct Side { a: u64, b: u64, c: u64, plane: Plane }
 
-priv fn side(points: [solid.Vec3], a: u64, b: u64, c: u64) -> Option<Side> {
+priv fn side(points: [math.DVec3], a: u64, b: u64, c: u64) -> Option<Side> {
     let plane = plane_of([points[a], points[b], points[c]]) ?? return .None
     .Some(Side { a, b, c, plane })
 }
 
-priv fn hull_of(points: [solid.Vec3]) -> solid.Solid {
+priv fn hull_of(points: [math.DVec3]) -> solid.Solid {
     let .Some(sides) = first_sides(points) else { return solid.empty() }
     for i in 0..points.len() {
         let p = points[i]
@@ -47,14 +47,14 @@ priv fn hull_of(points: [solid.Vec3]) -> solid.Solid {
 }
 
 /// Four sides around some of the volume, or `None` when all points are in one plane.
-priv fn first_sides(points: [solid.Vec3]) -> Option<Vec<Side>> {
+priv fn first_sides(points: [math.DVec3]) -> Option<Vec<Side>> {
     if points.len() < 4 { return .None }
     let a: u64 = 0
     let b = a
-    for i in 0..points.len() { if points[i].minus(points[a]).length() > points[b].minus(points[a]).length() { b = i } }
-    let along = points[b].minus(points[a])
+    for i in 0..points.len() { if points[i].sub(points[a]).length() > points[b].sub(points[a]).length() { b = i } }
+    let along = points[b].sub(points[a])
     let c = a
-    for i in 0..points.len() { if points[i].minus(points[a]).cross(along).length() > points[c].minus(points[a]).cross(along).length() { c = i } }
+    for i in 0..points.len() { if points[i].sub(points[a]).cross(along).length() > points[c].sub(points[a]).cross(along).length() { c = i } }
     let base = side(points, a, b, c) ?? return .None
     let d = a
     for i in 0..points.len() { if std.f64.abs(above(base.plane, points[i])) > std.f64.abs(above(base.plane, points[d])) { d = i } }

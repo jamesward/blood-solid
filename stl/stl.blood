@@ -20,13 +20,12 @@ pub struct stl.Point { pub x: f32, pub y: f32, pub z: f32 }
 @derive(Copy)
 pub struct stl.Triangle { pub a: stl.Point, pub b: stl.Point, pub c: stl.Point }
 
-/// The direction the triangle faces, with length 1, or 0 for a flat one.
+/// The direction the triangle faces, with length 1, or 0 for a flat one or one whose sides are
+/// too long to measure.
 pub fn stl.Triangle.normal(t: stl.Triangle) -> stl.Point {
-    let (ux, uy, uz) = (t.b.x - t.a.x, t.b.y - t.a.y, t.b.z - t.a.z)
-    let (vx, vy, vz) = (t.c.x - t.a.x, t.c.y - t.a.y, t.c.z - t.a.z)
-    let (x, y, z) = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
-    let size = std.f32.sqrt(x * x + y * y + z * z)
-    if size > 0.0f32 { stl.Point { x: x / size, y: y / size, z: z / size } } else { stl.Point { x: 0.0f32, y: 0.0f32, z: 0.0f32 } }
+    let (a, b, c) = (math.Vec3.new(t.a.x, t.a.y, t.a.z), math.Vec3.new(t.b.x, t.b.y, t.b.z), math.Vec3.new(t.c.x, t.c.y, t.c.z))
+    let n = b.sub(a).cross(c.sub(a)).normalize_or_zero()
+    stl.Point { x: n.x, y: n.y, z: n.z }
 }
 
 priv fn push_point(mut out: std.bytes.Bytes, p: stl.Point) {

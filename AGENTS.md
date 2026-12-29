@@ -30,6 +30,15 @@ blood pkg fetch && blood check && blood lint && blood test
 - The README's example has its test in `solid/readme_tests.blood`.
 - Keep `blood lint` free of findings.
 
+## Exceptions
+
+What stays ours though Blood has something close (Blood 0.0.26's `std` and `math`):
+
+- `stl.Point` stays rather than `math.Vec3`: `stl` and `threemf` sort and match edges by its `std.Ord`, and `stl.Gap` and `stl.Report` show it (`std.Show`); `math.Vec3` has neither.
+- `flat.Pt` stays: `math` has no integer vectors, and `flat` works in whole micrometres (`i64`).
+- `stl.closest` measures with its own triangle and segment distances and boxes: `math.closest_seg_seg` and `math.Aabb` are `f32`, and it measures in `f64`.
+- `solid`'s rotations keep `turn`: it's exact at quarter turns, which `math`'s matrices and quaternions aren't.
+
 ## Hostile input
 
 Files, outlines, text and numbers may come from anyone. Keep these when changing the code:

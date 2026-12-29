@@ -142,12 +142,12 @@ pub fn solid.extrude(outline: [(f64, f64)], height: f64) -> solid.Solid {
     // Any other outline is resolved and cut into triangles as a sketch.
     if !is_convex(o) { return solid.polygon(outline).extrude(height) }
     let faces: Vec<Face> = []
-    add_face(mut faces, [solid.vec3(o[i].0, o[i].1, height) for i in 0..o.len()])
-    add_face(mut faces, [solid.vec3(o[o.len() - 1 - i].0, o[o.len() - 1 - i].1, 0.0) for i in 0..o.len()])
+    add_face(mut faces, [math.DVec3.new(o[i].0, o[i].1, height) for i in 0..o.len()])
+    add_face(mut faces, [math.DVec3.new(o[o.len() - 1 - i].0, o[o.len() - 1 - i].1, 0.0) for i in 0..o.len()])
     for i in 0..o.len() {
         let (ax, ay) = o[i]
         let (bx, by) = o[(i + 1) % o.len()]
-        add_face(mut faces, [solid.vec3(ax, ay, 0.0), solid.vec3(bx, by, 0.0), solid.vec3(bx, by, height), solid.vec3(ax, ay, height)])
+        add_face(mut faces, [math.DVec3.new(ax, ay, 0.0), math.DVec3.new(bx, by, 0.0), math.DVec3.new(bx, by, height), math.DVec3.new(ax, ay, height)])
     }
     solid.Solid { faces }
 }
@@ -184,10 +184,10 @@ priv fn spin(p: [(f64, f64)], sides: u64, mut faces: Vec<Face>) {
             let (br, bz) = p[(i + 1) % p.len()]
             // An edge along the axis sweeps nothing; one that ends on it sweeps a triangle.
             if ar < solid.EPSILON && br < solid.EPSILON { continue }
-            let points: Vec<solid.Vec3> = [solid.vec3(ar * cos0, ar * sin0, az)]
-            if ar >= solid.EPSILON { points.push(solid.vec3(ar * cos1, ar * sin1, az)) }
-            points.push(solid.vec3(br * cos1, br * sin1, bz))
-            if br >= solid.EPSILON { points.push(solid.vec3(br * cos0, br * sin0, bz)) }
+            let points: Vec<math.DVec3> = [math.DVec3.new(ar * cos0, ar * sin0, az)]
+            if ar >= solid.EPSILON { points.push(math.DVec3.new(ar * cos1, ar * sin1, az)) }
+            points.push(math.DVec3.new(br * cos1, br * sin1, bz))
+            if br >= solid.EPSILON { points.push(math.DVec3.new(br * cos0, br * sin0, bz)) }
             add_face(mut faces, points)
         }
     }
