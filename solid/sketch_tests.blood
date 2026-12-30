@@ -186,6 +186,24 @@ test "sizes, counts and shapes that make no sense make nothing, or as near as ma
     assert seen(solid.rect(10.0, 10.0).vessel(10.0, 4, 1.0, 1.0) { t => (1.0 - t, 0.0) }).closed
 }
 
+test "text: a letter with a mark is the letter below it with the mark on top" {
+    let top: fn(str) -> f64 = { letter =>
+        let (_, lines) = drawn(letter)
+        let most = 0.0
+        for l in lines { for p in l { most = std.f64.max(most, p.1) } }
+        most
+    }
+    for (marked, below) in [("Ä", "A"), ("í", "ı"), ("ĵ", "ȷ"), ("Ÿ", "Y"), ("ǎ", "a"), ("Ů", "U"), ("ǘ", "ü"), ("Č", "C")] {
+        assert drawn(marked).0 == drawn(below).0
+        assert drawn(marked).1.len() > drawn(below).1.len()
+        assert top(marked) > top(below) + 1.0
+    }
+    // Ç has its own glyph; a mark that isn't drawn, or no letter below, is the box.
+    assert drawn("Ç").1.len() == 2
+    assert drawn("İ").1.len() == strokes(BOX).1.len() && drawn("中").1.len() == strokes(BOX).1.len()
+    assert plate(solid.text("ǘĵŸĹ", 8.0)).closed
+}
+
 test "text: every number in the letters and marks is one std.num.parse_f64 reads" {
     let glyphs: Vec<str> = [how.clone() for (_, how) in GLYPHS]
     for (_, mark) in MARKS { glyphs.push("0;${mark}") }
