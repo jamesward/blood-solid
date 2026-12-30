@@ -4,7 +4,7 @@ namespace solid
 /// Each letter's width, then its strokes. Points are `x,y`; capitals are 6 high and 0 is the
 /// line that letters stand on. A stroke with `~` is a curve that its points pull at, and one
 /// that ends where it starts is a ring.
-priv const GLYPHS: [(str, str); 96] = [
+priv const GLYPHS: [(str, str); 97] = [
     ("A", "4;0,0 2,6 4,0/.7,2 3.3,2"), ("B", "4;0,0 0,6/~0,6 1.5,6 3.7,6 3.7,3.2 1.5,3.2 0,3.2/~0,3.2 1.8,3.2 4.2,3.2 4.2,0 1.8,0 0,0"),
     ("C", "4;~4,4.7 3.6,6 0,6 0,3 0,0 3.6,0 4,1.3"), ("D", "4.2;0,0 0,6/~0,6 1.4,6 4.2,6 4.2,3 4.2,0 1.4,0 0,0"),
     ("E", "3.6;3.6,6 0,6 0,0 3.6,0/0,3.1 3,3.1"), ("F", "3.4;3.4,6 0,6 0,0/0,3.1 2.8,3.1"),
@@ -37,43 +37,39 @@ priv const GLYPHS: [(str, str); 96] = [
     ("<", "2.6;2.6,4.6 0,2.7 2.6,.8"), (">", "2.6;0,4.6 2.6,2.7 0,.8"), ("*", "2.6;1.3,6 1.3,3/0,5.25 2.6,3.75/0,3.75 2.6,5.25"), ("#", "4.4;1.1,0 1.7,6/2.7,0 3.3,6/.2,2 4,2/.4,4 4.2,4"),
     ("'", "0;0,6 0,4.6"), ("\"", "1.4;0,6 0,4.6/1.4,6 1.4,4.6"), ("%", "4.4;~0,4.9 0,6 1.6,6 1.6,3.8 0,3.8 0,4.9/3.9,6 .5,0/~2.8,1.1 2.8,2.2 4.4,2.2 4.4,0 2.8,0 2.8,1.1"),
     ("&", "4.2;~4.2,0 .7,4.2 .7,6 2.9,6 2.9,4 0,3 0,0 2.8,0 4.2,2.6"), ("@", "5;~3.6,3 3.6,4.2 1.4,4.2 1.4,1.8 3.6,1.8 3.6,3/~3.6,3 3.6,1.6 5,1.6 5,6 0,6 0,0 4.2,0"),
-    ("$", "4;~3.8,4.8 3.5,6 .1,6 .1,3.5 2,3.1 4,2.7 4,0 .4,0 0,1.3/2,7 2,-1"), ("|", "0;0,7 0,-1"), ("ı", "0;0,4 0,0"), ("ß", "3.2;0,0 0,4.4/~0,4.4 0,6 2.9,6 2.9,3.4 1.4,3.3/~1.4,3.3 3.4,3.2 3.4,0 1.2,0"),
+    ("$", "4;~3.8,4.8 3.5,6 .1,6 .1,3.5 2,3.1 4,2.7 4,0 .4,0 0,1.3/2,7 2,-1"), ("|", "0;0,7 0,-1"), ("ı", "0;0,4 0,0"), ("ȷ", "1;1,4 1,-1/~1,-1 1,-2 0,-2"), ("ß", "3.2;0,0 0,4.4/~0,4.4 0,6 2.9,6 2.9,3.4 1.4,3.3/~1.4,3.3 3.4,3.2 3.4,0 1.2,0"),
     ("Ç", "4;~4,4.7 3.6,6 0,6 0,3 0,0 3.6,0 4,1.3/2.2,0 1.7,-1.4"), ("ç", "2.8;~2.8,3.1 2.5,4 0,4 0,2 0,0 2.5,0 2.8,.9/1.6,0 1.1,-1.4"),
     ("Ø", "4.6;~0,3 0,6 2.3,6 4.6,6 4.6,3 4.6,0 2.3,0 0,0 0,3/.3,-.4 4.3,6.4"), ("ø", "3.2;~0,2 0,4 1.6,4 3.2,4 3.2,2 3.2,0 1.6,0 0,0 0,2/.1,-.4 3.1,4.4"), ("°", "1.6;~0,5.2 0,6 1.6,6 1.6,4.4 0,4.4 0,5.2"), ("×", "2.6;0,1.4 2.6,4/0,4 2.6,1.4"),
 ]
 
-/// Marks to put on letters, 1 unit above the letter's top and about its middle.
-priv const MARKS: [(str, str); 7] = [
-    ("dots", "-.8,.2 -.8,.3/.8,.2 .8,.3"), ("acute", "-.3,-.1 .5,.9"), ("grave", ".3,-.1 -.5,.9"), ("hat", "-.8,0 0,.8 .8,0"),
-    ("tilde", "~-1,.1 -.5,.8 .5,-.2 1,.5"), ("ring", "~-.7,.6 -.7,1.3 .7,1.3 .7,-.1 -.7,-.1 -.7,.6"), ("caron", "-.8,.8 0,0 .8,.8"),
-]
-
-/// The letters with a mark, each followed by the letter below it.
-priv const MARKED: [(str, str); 7] = [
-    ("dots", "ÄAÖOÜUËEÏIäaöoüuëeïı"), ("acute", "ÁAÉEÍIÓOÚUÝYĆCŃNŚSŹZáaéeíıóoúuýyćcńnśsźz"), ("grave", "ÀAÈEÌIÒOÙUàaèeìıòoùu"),
-    ("hat", "ÂAÊEÎIÔOÛUâaêeîıôoûu"), ("tilde", "ÃAÑNÕOãañnõo"), ("ring", "ÅAŮUåaůu"), ("caron", "ČCĚEŘRŠSŽZčcěeřršsžz"),
+/// Marks to put on letters, by the combining character that `std.text.decompose` gives for a
+/// marked letter, 1 unit above the letter's top and about its middle.
+priv const MARKS: [(u32, str); 7] = [
+    (0x308, "-.8,.2 -.8,.3/.8,.2 .8,.3"), (0x301, "-.3,-.1 .5,.9"), (0x300, ".3,-.1 -.5,.9"), (0x302, "-.8,0 0,.8 .8,0"),
+    (0x303, "~-1,.1 -.5,.8 .5,-.2 1,.5"), (0x30A, "~-.7,.6 -.7,1.3 .7,1.3 .7,-.1 -.7,-.1 -.7,.6"), (0x30C, "-.8,.8 0,0 .8,.8"),
 ]
 
 /// What stands for a letter that isn't there.
 priv const BOX: str = "3;0,0 0,6 3,6 3,0 0,0"
 
-/// A letter's width and strokes.
+/// A letter's width and strokes. A letter with a mark is the letter below it (`i` and `j`
+/// without their dot) with the mark drawn on top.
 priv fn drawn(letter: str) -> (f64, Vec<Vec<(f64, f64)>>) {
     for (known, how) in GLYPHS { if known == letter { return strokes(how) } }
-    for m in 0..MARKED.len() {
-        let below = false
-        for c in MARKED[m].1.chars() {
-            let name = ""
-            std.text.push_char(mut name, c)
-            if below {
+    for c in letter.chars() {
+        if std.text.decompose(c) is .Some(.Pair(base, mark)) {
+            for (code, how) in MARKS {
+                if code != mark { continue }
+                let name = ""
+                std.text.push_char(mut name, base)
+                if name == "i" { name = "ı" } else if name == "j" { name = "ȷ" }
                 let (width, lines) = drawn(name)
                 let top = 0.0
                 for l in lines { for p in l { top = std.f64.max(top, p.1) } }
-                let (_, mark) = strokes("0;${MARKS[m].1}")
-                for l in mark { lines.push([(p.0 + width / 2.0, p.1 + top + 1.3) for p in l]) }
+                let (_, shape) = strokes("0;${how}")
+                for l in shape { lines.push([(p.0 + width / 2.0, p.1 + top + 1.3) for p in l]) }
                 return (width, lines)
             }
-            below = name == letter
         }
     }
     strokes(BOX)
