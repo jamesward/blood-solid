@@ -32,7 +32,7 @@ blood pkg fetch && blood check && blood lint && blood test
 
 ## Exceptions
 
-What stays ours though Blood has something close (compared with Blood 0.0.29's `std.sig` and `pkg.sig`):
+What stays ours though Blood has something close (compared with Blood 0.0.30's `std.sig` and `pkg.sig`):
 
 - `stl.Point` stays rather than `math.Vec3`: `stl` and `threemf` sort and match edges by its `std.Ord`, and `stl.Gap` and `stl.Report` show it (`std.Show`); `math.Vec3` has neither.
 - `flat.Pt` stays: `math` has no integer vectors, and `flat` works in whole micrometres (`i64`).
