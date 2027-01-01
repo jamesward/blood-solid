@@ -172,8 +172,8 @@ priv fn in_space_order(move faces: Vec<Face>) -> Vec<Face> {
     let lo = math.DVec3.new(std.f64.MAX, std.f64.MAX, std.f64.MAX)
     let hi = lo.scale(-1.0)
     for c in centres {
-        lo = math.DVec3.new(std.f64.min(lo.x, c.x), std.f64.min(lo.y, c.y), std.f64.min(lo.z, c.z))
-        hi = math.DVec3.new(std.f64.max(hi.x, c.x), std.f64.max(hi.y, c.y), std.f64.max(hi.z, c.z))
+        lo = lo.min(c)
+        hi = hi.max(c)
     }
     let size = std.f64.max(std.f64.max(hi.x - lo.x, hi.y - lo.y), std.f64.max(hi.z - lo.z, 1.0e-9))
     let keys: Vec<(u64, u64)> = Vec.with_capacity(faces.len())
@@ -205,8 +205,8 @@ priv fn centre(f: Face) -> math.DVec3 {
 priv fn box_of(f: Face) -> (math.DVec3, math.DVec3) {
     let (lo, hi) = (f.points[0], f.points[0])
     for p in f.points {
-        lo = math.DVec3.new(std.f64.min(lo.x, p.x), std.f64.min(lo.y, p.y), std.f64.min(lo.z, p.z))
-        hi = math.DVec3.new(std.f64.max(hi.x, p.x), std.f64.max(hi.y, p.y), std.f64.max(hi.z, p.z))
+        lo = lo.min(p)
+        hi = hi.max(p)
     }
     (lo, hi)
 }
@@ -238,8 +238,8 @@ priv fn boxes_over(own: [(math.DVec3, math.DVec3)], lo: u64, hi: u64, mut boxes:
     let (blo, bhi) = own[lo]
     for i in lo..hi {
         let (l, h) = own[i]
-        blo = math.DVec3.new(std.f64.min(blo.x, l.x), std.f64.min(blo.y, l.y), std.f64.min(blo.z, l.z))
-        bhi = math.DVec3.new(std.f64.max(bhi.x, h.x), std.f64.max(bhi.y, h.y), std.f64.max(bhi.z, h.z))
+        blo = blo.min(l)
+        bhi = bhi.max(h)
     }
     let k = boxes.len()
     boxes.push((blo, bhi))
@@ -280,7 +280,7 @@ priv fn bounds_over(planes: [Plane], anchors: [math.DVec3], spatial: [u64], lo: 
     let (at, normal) = (at.scale(1.0 / count), normal.scale(1.0 / count))
     let (spread, most): (f64, f64) = (0.0, -std.f64.MAX)
     for i in lo..hi {
-        spread = std.f64.max(spread, planes[spatial[i]].normal.sub(normal).length())
+        spread = std.f64.max(spread, planes[spatial[i]].normal.distance(normal))
         most = std.f64.max(most, above(planes[spatial[i]], at))
     }
     let k = out.len()

@@ -34,8 +34,8 @@ priv fn bounds_of(faces: [Face]) -> (math.DVec3, math.DVec3) {
     let hi = lo.scale(-1.0)
     for f in faces {
         for p in f.points {
-            lo = math.DVec3.new(std.f64.min(lo.x, p.x), std.f64.min(lo.y, p.y), std.f64.min(lo.z, p.z))
-            hi = math.DVec3.new(std.f64.max(hi.x, p.x), std.f64.max(hi.y, p.y), std.f64.max(hi.z, p.z))
+            lo = lo.min(p)
+            hi = hi.max(p)
         }
     }
     (lo, hi)
