@@ -48,16 +48,6 @@ priv fn rightmost(l: [flat.Pt]) -> u64 {
 
 priv fn gap(a: i64, b: i64) -> i64 { if a > b { a - b } else { b - a } }
 
-/// The first key in `keys` that isn't below `key`.
-priv fn first_key(keys: [u64], key: u64) -> u64 {
-    let (low, high) = (0u64, keys.len())
-    while low < high {
-        let mid = (low + high) / 2
-        if keys[mid] < key { low = mid + 1 } else { high = mid }
-    }
-    low
-}
-
 /// An island's outline with the holes that are joined to it so far, as corners each with the
 /// next and the one before, and cells of `g` with the edges of the ring, each by the corner it
 /// starts at, and its corners.
@@ -250,7 +240,8 @@ priv fn is_ear(ring: [flat.Pt], g: Grid, left: [bool], a: flat.Pt, b: flat.Pt, c
     let (lo_y, hi_y) = (std.num.min(a.y, std.num.min(b.y, c.y)), std.num.max(a.y, std.num.max(b.y, c.y)))
     let (c0, c1) = (column_of(g, lo_x), column_of(g, hi_x))
     for row in row_of(g, lo_y)..=row_of(g, hi_y) {
-        let at = first_key(g.keys, (row * g.columns + c0).to_u64() * SHIFT)
+        let first = (row * g.columns + c0).to_u64() * SHIFT
+        let at = std.slice.partition_point(g.keys, { k => k < first })
         let end = (row * g.columns + c1 + 1).to_u64() * SHIFT
         while at < g.keys.len() && g.keys[at] < end {
             let i = g.keys[at] % SHIFT

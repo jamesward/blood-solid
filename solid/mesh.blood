@@ -29,7 +29,7 @@ priv fn corner_at(mut c: Corners, p: math.DVec3) -> u64 {
             for dz in -1..=1i64 {
                 let next = c.cells.lookup(Cell { x: home.x + dx, y: home.y + dy, z: home.z + dz })
                 while next is .Some(i) {
-                    if c.points[i].sub(p).length() < WELD { return i }
+                    if c.points[i].distance(p) < WELD { return i }
                     next = c.earlier[i]
                 }
             }
@@ -87,7 +87,7 @@ priv fn near_cell(p: math.DVec3, size: f64) -> Cell {
 /// The ends of the unmatched edges, in cells as large as those edges are long on average.
 priv fn near_of(open: Set<Edge>, ends: [u64], points: [math.DVec3]) -> Near {
     let total = 0.0
-    for e in open.items_view() { total += points[e.to].sub(points[e.from]).length() }
+    for e in open.items_view() { total += points[e.to].distance(points[e.from]) }
     let size = std.f64.max(total / std.num.max(open.len(), 1).to_f64(), WELD * 4.0)
     let n = Near { size, ids: ends.to_vec(), earlier: [], cells: Map.new() }
     for i in 0..n.ids.len() {

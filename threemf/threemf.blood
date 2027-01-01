@@ -52,16 +52,6 @@ priv fn root(mut parents: Vec<u64>, i: u64) -> u64 {
     at
 }
 
-/// How many of `sides`, sorted by `turn`, turn less than `turn`, or as much if `too`.
-priv fn before(sides: [Side], turn: f64, too: bool) -> u64 {
-    let (from, to) = (0u64, sides.len())
-    while from < to {
-        let mid = from + (to - from) / 2
-        if sides[mid].turn < turn || (too && sides[mid].turn == turn) { from = mid + 1 } else { to = mid }
-    }
-    from
-}
-
 /// For each corner of each triangle, a corner that stands for all those it's one with: those
 /// at the same place on triangles that are joined there edge to edge. Parts that only touch
 /// along an edge keep corners of their own, since the format wants two triangles at each edge.
@@ -87,9 +77,9 @@ priv fn joined(triangles: [stl.Triangle]) -> Vec<u64> {
             if !s.up || down.is_empty() { continue }
             // The other face of the same material is the first one met turning inwards: the
             // greatest turn up to this one's, or else the greatest of all.
-            let upto = before(down, s.turn, true)
+            let upto = std.slice.partition_point(down, { d => d.turn <= s.turn })
             let nearest = if upto == 0 { down[down.len() - 1].turn } else { down[upto - 1].turn }
-            let other = down[before(down, nearest, false)]
+            let other = down[std.slice.partition_point(down, { d => d.turn < nearest })]
             let (p, q) = (root(mut parents, s.at_lo), root(mut parents, other.at_lo))
             parents[p] = q
             let (v, w) = (root(mut parents, s.at_hi), root(mut parents, other.at_hi))

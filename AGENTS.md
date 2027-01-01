@@ -32,13 +32,14 @@ blood pkg fetch && blood check && blood lint && blood test
 
 ## Exceptions
 
-What stays ours though Blood has something close (compared with Blood 0.0.28's `std.sig` and `pkg.sig`):
+What stays ours though Blood has something close (compared with Blood 0.0.29's `std.sig` and `pkg.sig`):
 
 - `stl.Point` stays rather than `math.Vec3`: `stl` and `threemf` sort and match edges by its `std.Ord`, and `stl.Gap` and `stl.Report` show it (`std.Show`); `math.Vec3` has neither.
 - `flat.Pt` stays: `math` has no integer vectors, and `flat` works in whole micrometres (`i64`).
 - `stl.closest` measures with its own triangle and segment distances and boxes: `math.closest_seg_seg` and `math.Aabb` are `f32`, and it measures in `f64`.
 - `solid`'s rotations keep `turn`: it's exact at quarter turns, which `math`'s matrices and quaternions aren't.
 - `solid.text` keeps its own stroke letters rather than `text.font`: `text.font` reads the filled outlines of a TrueType or CFF font file, and `solid.text` draws round-ended strokes that need no font file. Its marked letters come from `std.text.decompose`.
+- `threemf` writes its XML itself rather than with `xml.Writer`: its markup is fixed and only the name is text from outside, which `xml.escape_attr` escapes and drops what XML can't hold; `xml.Writer` fails on such a name instead, and on a model past its `max_bytes`, so `model_xml` would have to fail.
 
 ## Hostile input
 

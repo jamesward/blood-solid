@@ -538,7 +538,8 @@ priv fn chained(move pieces: Vec<flat.Edge>) -> Vec<Vec<flat.Pt>> {
             }
             let best: Option<u64> = .None
             let sharpest = -10.0
-            for i in first_from(pieces, p.b)..pieces.len() {
+            // The first piece that starts at `p.b` or after it.
+            for i in std.slice.partition_point(pieces, { q => q.a.cmp(p.b) is .Less })..pieces.len() {
                 let q = pieces[i]
                 if q.a != p.b { break }
                 if used[i] { continue }
@@ -558,16 +559,6 @@ priv fn chained(move pieces: Vec<flat.Edge>) -> Vec<Vec<flat.Pt>> {
         }
     }
     out
-}
-
-/// The first piece that starts at `p` or after it.
-priv fn first_from(pieces: [flat.Edge], p: flat.Pt) -> u64 {
-    let (low, high) = (0u64, pieces.len())
-    while low < high {
-        let mid = (low + high) / 2
-        if pieces[mid].a.cmp(p) is .Less { low = mid + 1 } else { high = mid }
-    }
-    low
 }
 
 /// Without the points that are on the way between their neighbours.
